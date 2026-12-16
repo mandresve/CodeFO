@@ -15,7 +15,7 @@ for g in $gpus; do
     if [ "$g" = all ]; then pin=""; else pin="CUDA_VISIBLE_DEVICES=$g HIP_VISIBLE_DEVICES=$g"; fi
     # shellcheck disable=SC2086
     env $pin nohup "$SERVER_BIN" --jinja --host "$HOST" --port "$port" -m "$MODEL" -a "$ALIAS" \
-      -ngl 99 -np "${SLOTS:-1}" -c "$CTX" -fa on -ctk q8_0 -ctv q8_0 $EXTRA > "logs/llm-$k.log" 2>&1 &
+      -ngl 99 -np "${SLOTS:-1}" -c "$CTX" -fa on -ctk q8_0 -ctv q8_0 $EXTRA ${SPEC:-} > "logs/llm-$k.log" 2>&1 &
     echo $! > "logs/llm-$k.pid"; wait_ports="$wait_ports $k:$port"
   fi
   k=$((k + 1))

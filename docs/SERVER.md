@@ -36,6 +36,14 @@ in their `SETUP`.
      with as many: `cfo server add <alias> user@host --gpus 2` ([SERVERS.md](SERVERS.md)).
    - `start.sh` keeps the server on localhost only.
 4. If another tool already serves a model on the same port, `start.sh` leaves it running and uses it.
+5. **Speed: speculative decoding.** Set `SPEC` in `llm.conf`, run `./restart.sh`, then `cfo server bench` (tokens/s,
+   draft acceptance, a hash per answer).
+   - The model checks every drafted token, so the text is its own. Only near ties can fall the other way:
+     `BENCH_SAVE=/tmp/b python3 ~/codefo/llm/bench.py` keeps the answers to diff.
+   - A model with its own multi-token head (GGUF `*.nextn_predict_layers` > 0, e.g. Qwen3.5 and later) drafts with
+     `draft-mtp`. `ngram-mod` reuses text already in the context, which suits an agent's edits and rewrites.
+   - Reference (RTX 4090, Qwen3.8-27B Q4): `--spec-type draft-mtp,ngram-mod` takes 49.6 tok/s to 135–153 (~3×),
+     with ~1 GB more VRAM.
 
 ## 4. The agent CLI
 - Install the Kilo CLI by following its official instructions. CodeFO runs `~/.kilo/bin/kilo run --auto`.

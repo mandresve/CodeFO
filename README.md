@@ -126,6 +126,7 @@ these numbers are in [docs/LESSONS.md](docs/LESSONS.md).
 | **Machine** | `cfo setup user@host [key]` | Save the server and an SSH key (created if missing) |
 | | `cfo doctor` | Check ssh, scripts, agent CLI, CPUs, GPU and model |
 | | `cfo server install\|up\|down\|status` | Model scripts on the server; start, stop and inspect the model |
+| | `cfo server bench` | Fixed speed check of the model (tokens/s, draft acceptance), to compare settings |
 | | `cfo server tunnel [port]` | The model's OpenAI API on your machine, for editors and scripts |
 | | `cfo install-skill` | Link the `/codefo` skill into Claude Code |
 | **Servers** | `cfo server add <alias> user@host [--gpus N]` | Register another server (one model instance per GPU) |

@@ -1,5 +1,5 @@
 # CodeFO local model settings (llama.cpp llama-server). Edit, then ./restart.sh
-# Reference setup: RTX 4090 24 GB, Qwen3.8-27B Q4_K_XL, ~50 tokens/s, 128k context with a q8_0 KV cache (~21.5 GB).
+# Reference setup: RTX 4090 24 GB, Qwen3.8-27B Q4_K_XL, 128k context with a q8_0 KV cache: ~50 tokens/s, ~150 with SPEC.
 MODEL="$HOME/models/Qwen3.8-27B-UD-Q4_K_XL.gguf"
 ALIAS="qwen3.8-27b"          # the model name clients ask for
 HOST="127.0.0.1"             # localhost only: no API key is set; reach it through `cfo server tunnel`
@@ -11,3 +11,12 @@ SERVER_BIN="$HOME/llama.cpp/build/bin/llama-server"
 # Empty: one instance on PORT that sees every GPU. Register the server with as many: cfo server add NAME host --gpus 2
 GPUS=""
 EXTRA="--temp 0.6 --top-p 0.95 --top-k 20 --min-p 0.0"   # sampling recommended for the model
+# Speculative decoding: a cheap drafter proposes tokens and the model checks them, so the output is the model's own
+# (no loss of quality); only the speed changes. Empty: off. Measure with `cfo server bench` before and after.
+#  - a model with its own multi-token head (GGUF key *.nextn_predict_layers > 0, e.g. Qwen3.5+): draft-mtp
+#  - any model: ngram-mod (reuses text already in the context: edits, file rewrites, tool calls)
+#  - or a small model of the same family: -md ~/models/small.gguf -ngld 99 --spec-type draft-simple
+# Measured 2026-12-16 on an RTX 4090 with Qwen3.8-27B Q4_K_XL (cfo server bench): off 49.6 tok/s; draft-mtp 130;
+# ngram-mod 69 on the rewrite, no gain on new code; both 148-153 on the rewrite and 135 on new code (~3x), same answers
+# but for near ties. Uses ~1 GB more VRAM (22.5 GB of 24).
+SPEC=""   # e.g. SPEC="--spec-type draft-mtp,ngram-mod"

@@ -278,14 +278,15 @@ server_one() {
     install)
       [ "$HOST" = local ] && { say "$S_ALIAS: local, nothing to install"; return 0; }
       rsh "mkdir -p $REMOTE_ROOT/llm/logs $REMOTE_ROOT/projects"
-      for f in start.sh stop.sh restart.sh status.sh build-llama.sh; do
+      for f in start.sh stop.sh restart.sh status.sh build-llama.sh bench.py; do
         rcp "$CFO_HOME/server/llm/$f" "$REMOTE_ROOT/llm/$f" || die "copy of $f failed"; done
       rcp "$CFO_HOME/server/llm/llm.conf.example" "$REMOTE_ROOT/llm/llm.conf.example" || die "copy failed"
       rcp "$CFO_HOME/server/kilo/kilo.jsonc.example" "$REMOTE_ROOT/kilo.jsonc.example" || die "copy failed"
       rcp "$CFO_HOME/server/setup/rocky8.sh" "$REMOTE_ROOT/setup-rocky8.sh" || die "copy failed"
-      rsh "chmod +x $REMOTE_ROOT/llm/*.sh $REMOTE_ROOT/setup-rocky8.sh; [ -f $REMOTE_ROOT/llm/llm.conf ] || { cp $REMOTE_ROOT/llm/llm.conf.example $REMOTE_ROOT/llm/llm.conf; echo 'new llm.conf: set MODEL (and GPUS) in ~/$REMOTE_ROOT/llm/llm.conf'; }"
+      rsh "chmod +x $REMOTE_ROOT/llm/*.sh $REMOTE_ROOT/llm/bench.py $REMOTE_ROOT/setup-rocky8.sh; [ -f $REMOTE_ROOT/llm/llm.conf ] || { cp $REMOTE_ROOT/llm/llm.conf.example $REMOTE_ROOT/llm/llm.conf; echo 'new llm.conf: set MODEL (and GPUS) in ~/$REMOTE_ROOT/llm/llm.conf'; }"
       say "installed the model scripts in ~/$REMOTE_ROOT/llm on $HOST (docs/SERVER.md for the first setup)" ;;
     up) rsh "$REMOTE_ROOT/llm/start.sh" ;;
+    bench) rsh "python3 $REMOTE_ROOT/llm/bench.py $LLM_PORT" ;;
     down) rsh "$REMOTE_ROOT/llm/stop.sh" ;;
     status) rsh "[ -x $REMOTE_ROOT/llm/status.sh ] && $REMOTE_ROOT/llm/status.sh; printf 'cpus: '; getconf _NPROCESSORS_ONLN; uptime | sed 's/.*load/load/'; ls $REMOTE_ROOT/running 2>/dev/null | sed 's/^/running: /'" ;;
     tunnel)
@@ -733,7 +734,7 @@ cfo $CFO_VERSION — CodeFO: delegate coding and testing to the local models and
 
 Machine:  setup user@host [key] | doctor | install-skill
 Servers:  servers | server add ALIAS user@host|local [--gpus N] [--slots N] [--root DIR] [--port P] [--roles R] [--managed yes|no]
-          server rm ALIAS | server install|up|down|status|tunnel [port]|untunnel [--on ALIAS]
+          server rm ALIAS | server install|up|down|status|bench|tunnel [port]|untunnel [--on ALIAS]
 Project:  init [name] | sync | gate | use [SETUP] | setups new NAME [--servers 'a b'] [--lanes L] [--farm 'a b']
 Agent:    run TASK [file] [--lane L] [--on A] | queue TASK... [--poll S] | status [TASK] | wait TASK... [--poll S]
           log TASK | fetch TASK | merge TASK | stop TASK
