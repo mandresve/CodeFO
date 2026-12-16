@@ -123,6 +123,9 @@ EOF
 }
 probe_one() {
   ( use_server "$1"; out=$(rsh "$(probe_script)" 2>/dev/null)
+    # A server's answers are data: numbers are kept only when they are numbers, before any arithmetic sees them.
+    out=$(printf '%s\n' "$out" | awk '$1 == "cpus" || $1 == "model" { if ($2 !~ /^[0-9]+$/) $2 = ($1 == "cpus") ? 1 : 0 }
+      $1 == "load" || $1 == "mem" { if ($2 !~ /^[0-9.]+$/) $2 = "" } $1 == "run" { if ($3 !~ /^[0-9]+$/) $3 = 0 } { print }')
     if printf '%s\n' "$out" | grep -q '^cpus '; then printf 'state up\nhost %s\n%s\n' "$HOST" "$out"
     else printf 'state down\nhost %s\n' "$HOST"; fi ) > "$SERVER_DIR/$1.facts.$$" 2>/dev/null
   mv "$SERVER_DIR/$1.facts.$$" "$SERVER_DIR/$1.facts"

@@ -11,9 +11,10 @@
 ## Server layout (`~/codefo/`)
 
 ```
-llm/                      start.sh stop.sh restart.sh status.sh build-llama.sh llm.conf logs/
+llm/                      start.sh stop.sh restart.sh status.sh build-llama.sh llm.conf logs/ (llm-<k>.log per instance)
+running/<project>__<task> "lane pid slot" of each running agent (the slot registry)
 projects/<name>/
-  origin.git              bare repo; the coordinator pushes MAIN here (remote "codefo" in the project)
+  origin.git              bare repo; the coordinator pushes MAIN here (remote "codefo-<alias>", or "codefo")
   repo/                   the agent's clone; branches agent/<task>
   work/                   task-<id>.md, agent-<id>.log/.start/.end, agent-report-<id>.md, gate logs ($WORK)
   farm/<run-id>/          run.log or run-<i>.log + run-<i>.code (the checkout is deleted after the run)
@@ -22,10 +23,15 @@ projects/<name>/
 ## A task's life
 
 1. `cfo run <id>`:
-   - it refuses if another agent is running (one GPU slot) or if the task file is missing;
-   - it starts the model if it is stopped, pushes MAIN, and copies the task file to `work/`;
+   - it refuses if the task file is missing, if the task is already running, or if no lane has a free slot on any
+     server of the setup (`cfo queue` waits instead);
+   - it picks a server and a slot ([SERVERS.md](SERVERS.md)), starts the model there if it is stopped, pushes
+     MAIN, and copies the task file to `work/`;
    - it creates `agent/<id>` from `origin/MAIN` and launches `AGENT_CMD` with these variables:
      - `CFO_TASK`, `CFO_TASK_FILE`, `CFO_REPORT`, `CFO_GATE`, `WORK`;
+     - `CFO_MODEL` (the lane's model), `CFO_SLOT`, `CFO_LLM_PORT` and `CFO_LLM_URL` (its model instance);
+     - `GIT_AUTHOR_*`/`GIT_COMMITTER_*` set to `AGENT_NAME`/`AGENT_EMAIL` (default `CodeFO`), so the agent's
+       commits are by CodeFO whatever git config the server has;
      - `CFO_PROMPT`, made from `templates/agent_prompt.txt`.
    - The project's `SETUP` runs first.
 2. The agent reads the context, writes the tests and the code, commits, runs the gate, pushes its branch and
@@ -50,8 +56,9 @@ coordinator always runs the full set before merging.
 
 ## Several projects
 
-Each project has its own `origin.git`, clone and work folder. They all share one model, so only one agent runs at
-a time across projects. Farm runs can run alongside an agent: they use CPUs, not the GPU.
+Each project has its own `origin.git`, clone and work folder on each server. They share the servers' model slots:
+the slot registry (`running/`) counts agents of every project. Farm runs can run alongside agents: they use CPUs,
+not the GPU.
 
 ## Using the model directly
 

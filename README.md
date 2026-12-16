@@ -128,13 +128,17 @@ these numbers are in [docs/LESSONS.md](docs/LESSONS.md).
 | | `cfo server install\|up\|down\|status` | Model scripts on the server; start, stop and inspect the model |
 | | `cfo server tunnel [port]` | The model's OpenAI API on your machine, for editors and scripts |
 | | `cfo install-skill` | Link the `/codefo` skill into Claude Code |
+| **Servers** | `cfo server add <alias> user@host [--gpus N]` | Register another server (one model instance per GPU) |
+| | `cfo servers` | Probe every server at once: CPUs, load, memory, GPUs, model, agents |
+| | `cfo setups new <name> --servers 'a b'` · `cfo use <name>` | A project's named setup (committed), and the active one |
 | **Project** | `cfo init [name]` | Add `.codefo/` (config, gate, tasks) and an `AGENTS.md` |
 | | `cfo sync` · `cfo gate` | Push `main` to the server · run the gate locally |
-| **Agent** | `cfo run <task> [file]` | Start the local model on a task spec |
+| **Agent** | `cfo run <task> [file] [--on alias]` | Start an agent on the server with a free slot |
+| | `cfo queue <task>...` | Start each task as soon as a slot frees up (background) |
 | | `cfo status [task]` · `cfo wait <task>` · `cfo log <task>` | Watch it, block until it ends (run in the background), full log |
 | | `cfo fetch <task>` · `cfo merge <task>` · `cfo stop` | Bring the branch and report, stage the merge, stop the agent |
-| **CPUs** | `cfo farm [--ref R] -- <cmd>` | One command on all cores, in a fresh checkout |
-| | `cfo farm --sweep N [-j J] -- <cmd {i}>` | N parallel runs; failures counted; `cfo farm-get <id>` copies the logs |
+| **CPUs** | `cfo farm [--ref R] [--on alias] -- <cmd>` | One command on all cores of the least loaded server, in a fresh checkout |
+| | `cfo farm --sweep N [-j J] -- <cmd {i}>` | N runs split over every server's CPUs; failures counted; `cfo farm-get <id>` copies the logs |
 | **History** | `cfo ledger` | Every task with its duration and size |
 
 ## 🔌 Works with your setup
@@ -158,6 +162,7 @@ The reference setup is what CodeFO is polished on first. Every part of it can be
 | [CLAUDE.md](CLAUDE.md) | **AI agents start here**: the captain's loop, what to delegate, the rules |
 | [docs/TASKS.md](docs/TASKS.md) | Writing specs a local model can finish, and the anti-patterns we hit |
 | [docs/WORKFLOW.md](docs/WORKFLOW.md) | Roles, the server layout, a task's life, the gate |
+| [docs/SERVERS.md](docs/SERVERS.md) | Several servers at once, per-GPU model instances, per-project setups |
 | [docs/FARM.md](docs/FARM.md) | Putting idle CPUs to work: parallel builds, sweeps, fuzzing, benchmarks |
 | [docs/SERVER.md](docs/SERVER.md) | The server reference: toolchain, model, agent CLI |
 | [docs/LESSONS.md](docs/LESSONS.md) | Dated findings and measurements |
@@ -172,14 +177,16 @@ The reference setup is what CodeFO is polished on first. Every part of it can be
 | `server/` | llama.cpp scripts (`llm/`), the Kilo config example, Rocky 8 setup |
 | `docs/` | Manual, guides, lessons, media |
 | `tests/test_cfo.sh` | End-to-end test: a throwaway "server" and a fake agent run the full loop |
+| `tests/test_multi.sh` | Several fake servers: setups, scheduling, queue, distributed farm, per-GPU instances |
 
 ## 🛣️ Roadmap
 
 - [x] Delegated tasks with a gate, reports and a ledger
 - [x] CPU farm with sweeps
 - [x] Claude Code skill
-- [ ] A queue: several specs run one after another, unattended
-- [ ] Several GPUs or servers: one agent per slot
+- [x] A queue: several specs run as slots free up, unattended
+- [x] Several GPUs and servers: one agent per slot, farm sweeps over every server
+- [ ] Optional farm backends (GNU parallel, Slurm)
 - [ ] Ledger reports: time and size per task, success rate per model
 - [ ] Ready-made gates for common stacks (Make, CMake, npm, cargo, pytest)
 

@@ -110,6 +110,12 @@ check "farm-get collects the runs of every server" '[ "$(ls "$T/got"/run-*.log |
 check "a sweep smaller than the server count still runs" '"$CFO" farm --sweep 1 -- true | grep -q "sweep: 1 runs, 0 failed"'
 check "a single farm command runs where --on says" '"$CFO" farm --on b -- "pwd" | grep -q "codefo-b/projects/demo/farm"'
 
+# A server's answers are data: a probe that returns shell code never runs it here.
+mkdir -p "$T/evil"; printf '#!/bin/sh\necho "x[\$(touch %s/pwned-probe)]"\n' "$T" > "$T/evil/getconf"; chmod +x "$T/evil/getconf"
+PATH="$T/evil:$PATH" "$CFO" farm --sweep 2 -- true >/dev/null 2>&1
+check "probe values never reach shell arithmetic" '[ ! -e "$T/pwned-probe" ]'
+check "a server that answers garbage shows a number" 'PATH="$T/evil:$PATH" "$CFO" servers | grep "^a " | grep -Eq "cpus [0-9]+ "'
+
 # ---- one model instance per GPU ----
 "$CFO" server add c local --root codefo-c --gpus 2 >/dev/null
 "$CFO" setups new gpu --servers c >/dev/null

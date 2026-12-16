@@ -228,7 +228,8 @@ If a task fails twice, write it yourself and make the next spec smaller.
 
 ## 6. Daily use
 
-- **Keep the GPU busy.** Write the next spec while one runs; your own time goes to design and review.
+- **Keep the GPUs busy.** Write the next spec while one runs; `cfo queue a b c` (in the background) starts each
+  spec as soon as a slot frees up. Your own time goes to design and review.
 - **Use the farm** for anything slow:
   ```sh
   cfo farm -- 'make -j"$JOBS" test'                            # full suite on all cores
@@ -282,7 +283,13 @@ The CLI must be able to edit files and run shell commands without asking for con
 - **One machine, no server:** run `cfo setup local`. Everything happens on this machine under `~/codefo/`. This is how
   the test suite runs, and it is handy to try CodeFO before you set up a server.
 
-### 7.5 Another captain
+### 7.5 Several servers, several GPUs
+
+Register each server with `cfo server add <alias> user@host [--gpus N]`, then describe the project's setup with
+`cfo setups new <name> --servers '...'` and `cfo use <name>`. Agents go where a slot is free, and sweeps are split
+over every server's CPUs. See [SERVERS.md](SERVERS.md).
+
+### 7.6 Another captain
 `CLAUDE.md` is written for any AI agent. Codex and other agents can follow it as it is: point them at it. A human
 captain uses the same commands.
 

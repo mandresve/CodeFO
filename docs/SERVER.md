@@ -32,6 +32,8 @@ in their `SETUP`.
    ```
    - `build-llama.sh` builds llama-server with CUDA. `CUDA_ARCH=89` is for RTX 40xx.
    - In `llm.conf`, set `MODEL`, `ALIAS` and `CTX`.
+   - Several GPUs: set `GPUS="0 1"` for one model instance per GPU (on `PORT`, `PORT+1`, …), and register the server
+     with as many: `cfo server add <alias> user@host --gpus 2` ([SERVERS.md](SERVERS.md)).
    - `start.sh` keeps the server on localhost only.
 4. If another tool already serves a model on the same port, `start.sh` leaves it running and uses it.
 

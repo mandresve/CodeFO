@@ -1,0 +1,91 @@
+# Several servers and setups
+
+CodeFO can drive any number of servers at once. Agents go to whichever server has a free model slot, and farm sweeps
+are split over every server's CPUs. Only your machine opens connections: servers never talk to each other, and no
+server holds credentials for another.
+
+## 1. Register the servers (once per machine)
+
+```sh
+cfo server add lab1 you@lab1.example.org --gpus 2        # two GPUs: two model instances, two agents at once
+cfo server add lab2 you@lab2.example.org                 # one GPU
+cfo server add cpu1 you@cpu1.example.org --roles farm    # CPUs only: farm work, never agents
+cfo server install --on lab1                             # model scripts on each GPU server (docs/SERVER.md)
+cfo servers                                              # probe them all in parallel
+```
+
+```
+lab1       you@lab1.example.org         up    cpus 32   load 0.41   mem 98 GB gpus 2  model 2/2  agents 0/2  agent+farm
+           gpu: NVIDIA GeForce RTX 4090, 1203 MiB, 24564 MiB
+           gpu: NVIDIA GeForce RTX 4090, 1190 MiB, 24564 MiB
+lab2       you@lab2.example.org         up    cpus 16   load 2.10   mem 40 GB gpus 1  model 1/1  agents 1/1  agent+farm
+cpu1       you@cpu1.example.org         up    cpus 64   load 0.02   mem 200 GB gpus 0  model 0/1  agents 0/1  farm
+```
+
+Each server is a file in `~/.config/codefo/servers/<alias>.conf`. It holds `HOST`, `KEY`, `REMOTE_ROOT`,
+`LLM_PORT`, `LLM_MANAGED`, `INSTANCES`, and optionally `SLOTS`, `ROLES` and `AGENT_CMD`. These files stay on your
+machine and are never committed. `cfo server rm <alias>` forgets a server. The server you gave `cfo setup` is still
+there as the alias `default`.
+
+| Option | Meaning |
+|---|---|
+| `--gpus N` | Model instances on that server, one per GPU, on `LLM_PORT`, `LLM_PORT+1`, … Set `GPUS="0 1"` in its `llm.conf` to match. |
+| `--slots N` | Agents at once with the local model (default: one per instance). |
+| `--roles 'agent farm'` | What the server is for. Default: farm everywhere; agents where a model can run (a GPU, several instances, or `--managed no`). |
+| `--managed no` | You run your own model server there (Ollama, vLLM…). |
+| `--root DIR` | CodeFO's folder in the server user's home (default `codefo`). |
+| `--key K`, `--port P` | Another SSH key, another model port. |
+
+## 2. Describe a setup (once per project)
+
+A setup names the servers (by alias, never by host) and lanes a project uses. Setups live in the project, in
+`.codefo/setups/<name>.conf`, and are committed, so the project remembers them.
+
+```sh
+cfo setups new lab --servers 'lab1 lab2' --farm 'lab1 lab2 cpu1'
+cfo setups new home --servers 'default'
+cfo use lab          # writes USE=lab in .codefo/config; commit it
+cfo use              # lists the setups, * marks the active one
+```
+
+```sh
+# .codefo/setups/lab.conf
+SERVERS='lab1 lab2'           # where agents may run
+FARM_SERVERS='lab1 lab2 cpu1'  # where the farm runs (default: SERVERS)
+# LANES='local gemini'        # overrides LANES in .codefo/config
+```
+
+`CFO_USE=home cfo run …` uses another setup for one command. A project without a setup uses every registered
+server. A collaborator registers their own servers under the same aliases, and the setup works for them too.
+
+`cfo init` and `cfo sync` prepare every server of the setup. Each server has its own bare repo, reached from the
+project through the git remote `codefo-<alias>` (`codefo` for `default`).
+
+## 3. Run
+
+- `cfo run <task>` probes the setup's servers in parallel. It picks the first lane of the project with a free slot,
+  and on that lane the server whose model already answers and that has the most free slots. `--on <alias>` and
+  `--lane <lane>` force the choice. A lock on your machine keeps two `cfo run` from taking the same slot.
+- When every slot is busy, `cfo run` refuses. `cfo queue <task>… [--poll S]` (a background job) starts each task
+  as soon as a slot frees up.
+- CodeFO remembers where each task ran (`~/.config/codefo/state/<project>/<task>`). So `wait`, `status`, `log`,
+  `fetch`, `stop` and `merge` need no server name.
+- On a multi-GPU server, agent slot *k* talks to model instance *k mod INSTANCES*. It finds the instance's URL in
+  `CFO_LLM_URL`; the Kilo example config reads it with `{env:CFO_LLM_URL}`.
+- A server that is down is skipped with a warning; the others carry on.
+- `cfo status` shows every server of the setup, its model instances, its running tasks and the lanes' occupancy.
+- The ledger records each task as `lane@alias`.
+
+## 4. Farm
+
+- `cfo farm --sweep N -- '<cmd {i}>'` splits runs 0..N−1 over `FARM_SERVERS`, in proportion to their CPUs (or
+  `-j J` each). It runs every part at once and prints one summary: total runs, failures, and a line per server.
+- `cfo farm-get <id>` collects the logs from every server that ran a part.
+- A single `cfo farm -- '<cmd>'` runs on the least loaded server, or on `--on <alias>`.
+
+## Lanes across servers
+
+- A **local** lane, the server's own model, has slots on every agent server.
+- An **api** lane's `SLOTS` are one pool across all servers, because they stand for the provider's rate limit.
+  `cfo lane add … --servers 'lab1'` restricts a lane to some servers.
+- `cfo secret NAME` stores a key on every server of the setup (or `--on <alias>`).

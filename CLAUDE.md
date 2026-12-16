@@ -8,7 +8,8 @@ its context small, review everything it produces and never let unreviewed code r
 ## The loop
 
 1. **Check:** `cfo doctor` (once per session). If no server is configured, ask the user for `user@host` and run
-   `cfo setup`; never ask for or store a password (the user runs `ssh-copy-id` once).
+   `cfo setup`; never ask for or store a password (the user runs `ssh-copy-id` once). With several servers,
+   `cfo servers` shows them all and `cfo use` the project's active setup (docs/SERVERS.md).
 2. **Choose** the next task. Delegate bounded, mechanical work; keep the rest (table below).
 3. **Specify** it in `.codefo/tasks/<id>.md` from the template (docs/TASKS.md). Commit it. ~10–20 minutes of
    your time; it decides the outcome.
@@ -34,7 +35,8 @@ its context small, review everything it produces and never let unreviewed code r
 
 ## Rules
 
-- **One agent at a time** per GPU slot (the CLI refuses a second). Queue specs instead.
+- **One agent per slot.** `cfo run` places a task on any server of the setup with a free slot and refuses when
+  there is none; `cfo queue` (background) starts specs as slots free up. Independent specs can run side by side.
 - **The spec is the context.** Name every file and line range, every value, every string, every test. Tell it
   what *not* to read. The first lessons (docs/LESSONS.md): a model left to explore ran out of a 64k context before
   writing code; a model that wrote code in its reasoning ran out of output. The prompt now forbids both.
@@ -47,8 +49,8 @@ its context small, review everything it produces and never let unreviewed code r
 
 ## Commands
 
-`cfo help` lists them. The ones you use every task: `run`, `wait` (background), `status`, `fetch`, `merge`,
-`farm`, `ledger` (history with durations: use it to size tasks and to tell the user what delegation costs).
+`cfo help` lists them. The ones you use every task: `run`, `queue`, `wait` (background), `status`, `fetch`, `merge`,
+`farm`, `servers`, `ledger` (history with durations: use it to size tasks and to tell the user what delegation costs).
 
 ## Working on CodeFO itself
 

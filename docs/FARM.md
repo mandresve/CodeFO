@@ -12,8 +12,12 @@ cfo farm --sweep 500 -j 30 -- './build/sim --seed {i} --days 60'  # 500 runs, 30
 cfo farm-get 20261216-104500                                      # copy the logs here
 ```
 
-A sweep prints `sweep: N runs, F failed, S s` and lists the first failures. Each run's output is
+A sweep prints `sweep: N runs, F failed, S s`, a line per server, and the first failures. Each run's output is
 `run-<i>.log`, and its exit code is `run-<i>.code`.
+
+With several servers ([SERVERS.md](SERVERS.md)), a sweep is split over the setup's `FARM_SERVERS` in proportion to
+their CPUs (or `-j J` each), and every part runs at once. Run *i* is still `run-<i>.log`, on the server that ran
+it; `cfo farm-get <id>` collects them all. A single command runs on the least loaded server, or `--on <alias>`.
 
 ## Good uses
 
