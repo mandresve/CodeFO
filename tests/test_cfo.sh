@@ -18,21 +18,20 @@ check() { if eval "$2"; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "
 mkdir -p "$HOME/bin"
 cat > "$HOME/bin/fake-agent" <<'EOF'
 #!/bin/sh
-grep -q "Do task" <<P || exit 3
-$CFO_PROMPT
-P
+case "$CFO_PROMPT" in *"Do task"*) ;; *) exit 3 ;; esac
 [ -f "$CFO_TASK_FILE" ] || exit 4
+sleep "${FAKE_SLEEP:-0}"
 echo "value=42" > feature.txt
 [ "$CFO_TASK" = bad ] && echo x >> AGENTS.md
 git add -A && git commit -qm "Add feature" -m "Agent: fake"
 sh -c "$CFO_GATE" > "$WORK/gate.out" 2>&1
 git push -q -u origin "agent/$CFO_TASK"
-{ echo "# report $CFO_TASK"; tail -n 1 "$WORK/gate.out"; } > "$CFO_REPORT"
+{ echo "# report $CFO_TASK model=${CFO_MODEL:-none} key=${TEST_KEY:+present}"; tail -n 1 "$WORK/gate.out"; } > "$CFO_REPORT"
 EOF
 chmod +x "$HOME/bin/fake-agent"
 # The agent command carries the test folder so AGENT_MATCH never sees a real agent on the same machine.
 "$CFO" setup local >/dev/null
-printf 'AGENT_CMD=%s\nAGENT_MATCH=%s\n' "'$HOME/bin/fake-agent'" "'$HOME/bin/[f]ake-agent'" >> "$CODEFO_CONFIG_DIR/config"
+printf 'AGENT_CMD=%s\n' "'FAKE_SLEEP=\${FAKE_SLEEP:-0} $HOME/bin/fake-agent'" >> "$CODEFO_CONFIG_DIR/config"
 
 # The project.
 P="$T/proj"; mkdir -p "$P"; cd "$P" || exit 1
@@ -66,6 +65,28 @@ check "sweep counts failures" 'printf "%s" "$out" | grep -q "sweep: 6 runs, 1 fa
 check "ledger records tasks" '"$CFO" ledger | grep -q feat'
 ln -s "$CFO" "$HOME/bin/cfo-link"
 check "cfo works through a symlink" '"$HOME/bin/cfo-link" help | grep -q "farm"'
+# Lanes: local (1 slot) and an api lane with 2 slots; the project accepts both.
+"$CFO" lane add local --model llama/test >/dev/null
+"$CFO" lane add cloud --model google/test-model --slots 2 --api >/dev/null
+printf 's3cret value' | "$CFO" secret TEST_KEY >/dev/null
+check "the secret is stored on the server only, mode 600" 'grep -q "^export TEST_KEY=" "$HOME/codefo/secrets.env" && [ "$(ls -l "$HOME/codefo/secrets.env" | cut -c1-10)" = "-rw-------" ] && ! grep -rq s3cret "$CODEFO_CONFIG_DIR"'
+for t in p1 p2 p3 p4 p5; do cp .codefo/tasks/TEMPLATE.md .codefo/tasks/$t.md; done
+check "a lane the project does not accept is refused" '! "$CFO" run p1 --lane cloud 2>/dev/null'
+sed -i.bak "s/^LANES=.*/LANES='local cloud'/" .codefo/config && rm .codefo/config.bak
+git add -A; git commit -qm "lanes"
+export FAKE_SLEEP=3
+check "p1 takes the local lane" '"$CFO" run p1 | grep -q "lane local"'
+check "p2 overflows to the api lane" '"$CFO" run p2 | grep -q "lane cloud"'
+check "p3 takes the second api slot" '"$CFO" run p3 | grep -q "lane cloud"'
+check "p4 is refused: every lane is full" '! "$CFO" run p4 2>/dev/null'
+check "the same task cannot run twice" '! "$CFO" run p1 --lane cloud 2>/dev/null'
+check "lanes shows the occupancy" '"$CFO" lanes | grep cloud | grep -q "2/2 busy"'
+check "three agents finish in parallel" '"$CFO" wait p1 p2 p3 --poll 1 | grep -c "exit 0" | grep -q 3'
+unset FAKE_SLEEP
+check "the api lane passed its model and the secret" '"$CFO" fetch p2 | grep -q "model=google/test-model key=present"'
+check "each task had its own worktree" '[ -d "$HOME/codefo/projects/demo/tasks/p2" ] && [ -d "$HOME/codefo/projects/demo/tasks/p3" ]'
+check "slots free again after the run" '"$CFO" lanes | grep cloud | grep -q "0/2 busy"'
+check "stop ends a running task" 'FAKE_SLEEP=30 "$CFO" run p5 >/dev/null && "$CFO" stop p5 | grep -q stopped && "$CFO" lanes | grep local | grep -q "0/1"'
 check "doctor passes locally" '"$CFO" doctor | grep -q "ssh: ok"'
 
 echo "cfo tests: $pass passed, $fail failed"

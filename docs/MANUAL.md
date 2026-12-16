@@ -1,0 +1,321 @@
+<p align="center">
+  <img src="media/banner.svg" alt="CodeFO" width="560">
+</p>
+
+<h2 align="center">User manual</h2>
+
+<p align="center">
+  <a href="#1-what-you-need-before-you-start">Before you start</a> ·
+  <a href="#2-prepare-the-server">Server</a> ·
+  <a href="#3-install-on-your-machine">Your machine</a> ·
+  <a href="#4-your-first-project">First project</a> ·
+  <a href="#5-your-first-task">First task</a> ·
+  <a href="#6-daily-use">Daily use</a> ·
+  <a href="#7-other-setups">Other setups</a> ·
+  <a href="#8-troubleshooting">Troubleshooting</a>
+</p>
+
+---
+
+This manual takes you from nothing to a first task written by your local model, reviewed and merged. Allow
+about an hour for the server, most of it spent downloading. After that, adding a project takes five minutes.
+
+**Words used here:**
+- **Machine:** the computer where you and your AI agent work (a Mac or a Linux PC).
+- **Server:** the box with the GPU and the CPUs.
+- **Captain:** whoever coordinates: Claude Code, Codex or you.
+- **Agent:** the local model working through an agent CLI on the server.
+
+## 1. What you need before you start
+
+### Hardware
+
+| | Minimum | Reference (what CodeFO is tuned on) |
+|---|---|---|
+| Server GPU | NVIDIA, 12 GB VRAM (a 14B model, 32k context) | RTX 4090, 24 GB (a 27B model, 128k context) |
+| Server CPUs / RAM | 8 cores / 16 GB | 32 cores / 64 GB |
+| Server disk | 40 GB free (model + toolchains) | 100 GB+ |
+| Network | The machine reaches the server over SSH (LAN or VPN) | Same LAN |
+| Machine | macOS or Linux with a terminal | MacBook with Claude Code |
+
+There's no GPU? See [7.4](#74-no-gpu-cpu-only-or-a-single-machine). A smaller GPU works too; tasks just need to be smaller.
+
+### Software
+
+**On your machine:**
+- `git`, `ssh`, `scp`, `curl`;
+- a POSIX shell (macOS and Linux have one);
+- optionally Claude Code, to use the `/codefo` skill;
+- a GitHub account if your projects live there (only your machine talks to GitHub).
+
+**On the server:**
+- Linux with `git`, `curl` and `sshd`;
+- an NVIDIA driver and the CUDA toolkit;
+- a C/C++ toolchain recent enough to build llama.cpp (gcc ≥ 11);
+- Node.js 20+ for the agent CLI;
+- your projects' own toolchains, so their tests run there.
+
+### Accounts and access
+- A user account on the server with sudo, for the one-time setup.
+- Its password, needed once, to install your SSH key. CodeFO never stores it.
+
+## 2. Prepare the server
+
+The steps assume Rocky Linux 8. For other distributions, see [7.1](#71-another-linux-distribution).
+
+### 2.1 Toolchain
+Copy the setup script over (or get it with `cfo server install`, step 3.3) and read it before you run it:
+```sh
+sh ~/codefo/setup-rocky8.sh            # git, cmake, Python 3.9, gcc-toolset-13 (+ ASan/UBSan), Node.js 20
+sh ~/codefo/setup-rocky8.sh --docker   # add Docker CE + arm64 emulation, only if a project needs them
+```
+
+### 2.2 GPU driver and CUDA
+1. Install the NVIDIA driver and the CUDA toolkit for your distribution from NVIDIA's site.
+2. Reboot.
+3. Check that it works:
+```sh
+nvidia-smi          # must list your GPU
+nvcc --version      # must print the CUDA version
+```
+
+### 2.3 Choosing a model
+Pick a coding model in GGUF format, for example from Hugging Face. Rules of thumb:
+
+| VRAM | Model size | Quantisation | Context |
+|---|---|---|---|
+| 12 GB | 7–14B | Q4_K_M | 32k |
+| 16 GB | 14B | Q5/Q6 | 64k |
+| 24 GB | 27–32B | Q4_K_XL | 128k with a q8_0 KV cache |
+| 48 GB+ | 32B at Q8, or 70B at Q4 | — | 128k |
+
+**Choose the context before the size.** An agent reads files, test logs and its own plan, so 64k is the practical
+minimum and 128k is comfortable. Prefer models trained for tool use and coding ("instruct", "coder").
+
+Put the file in `~/models/`.
+
+### 2.4 llama.cpp
+```sh
+CUDA_ARCH=89 ~/codefo/llm/build-llama.sh     # 89 = RTX 40xx, 86 = RTX 30xx, 120 = RTX 50xx
+$EDITOR ~/codefo/llm/llm.conf                # MODEL=..., ALIAS=..., CTX=...
+~/codefo/llm/start.sh                        # "ready on :8080"
+curl -s http://127.0.0.1:8080/v1/models      # lists your ALIAS
+```
+The model listens on the server's localhost only, so nothing on the network can reach it without your SSH key.
+
+### 2.5 The agent CLI
+- The reference is the **Kilo CLI**. Install it by its official instructions; CodeFO expects `~/.kilo/bin/kilo`.
+- Copy `~/codefo/kilo.jsonc.example` to `~/.config/kilo/kilo.jsonc`, then set:
+  - the model name: `ALIAS`;
+  - the context limit: equal to `CTX`;
+  - the output limit: at least 32k.
+- Another CLI works too; see [7.3](#73-another-agent-cli).
+
+## 3. Install on your machine
+
+### 3.1 Get CodeFO
+```sh
+git clone https://github.com/mandresve/CodeFO.git ~/CodeFO
+ln -s ~/CodeFO/bin/cfo ~/.local/bin/cfo      # or any folder on your PATH
+cfo help
+```
+
+### 3.2 Connect to the server
+```sh
+cfo setup you@server-address                    # creates ~/.ssh/id_ed25519_codefo if missing
+ssh-copy-id -i ~/.ssh/id_ed25519_codefo.pub you@server-address   # asks for the password this one time
+```
+To use an existing key, give it as the second argument: `cfo setup you@server ~/.ssh/my_key`. The settings
+live in `~/.config/codefo/config`; open it to see every option.
+
+### 3.3 Install the model scripts and check
+```sh
+cfo server install     # copies the scripts to ~/codefo/ on the server (llm/, setup, kilo example)
+cfo doctor
+```
+A healthy `cfo doctor`:
+```
+ssh: ok
+model scripts: ok
+agent CLI (Kilo): ok
+cpus: 32  memory: 46 GB free
+NVIDIA GeForce RTX 4090, 21581 MiB, 24564 MiB
+model: answering on :8080
+```
+
+### 3.4 Claude Code (optional)
+```sh
+cfo install-skill      # links ~/.claude/skills/codefo
+```
+After this, Claude Code knows CodeFO in every project. Say "use CodeFO for this", or run `/codefo`.
+
+## 4. Your first project
+
+Any git repository works. CodeFO adds a few small files to it.
+
+```sh
+cd ~/code/my-project
+cfo init
+```
+This creates:
+
+| File | Edit it to |
+|---|---|
+| `.codefo/config` | set `TEST` (how tests run on the server), `SETUP` (toolchain), `PROTECTED` (paths agents must not touch) |
+| `.codefo/gate.sh` | keep it as is, or replace it. Its contract: exit 0 and a last line of `GATE: PASS` |
+| `AGENTS.md` | fill in "This project": language, commands, layout, conventions, pitfalls. Keep it short |
+| `.codefo/tasks/TEMPLATE.md` | nothing: copy it for each task |
+
+Example `TEST` lines:
+```sh
+TEST='make -j"$JOBS" test > "$WORK/test.log" 2>&1; tail -n 5 "$WORK/test.log"'          # C / C++
+TEST='npm ci --silent && npm test --silent'                                              # Node
+TEST='python3 -m pytest -q -n "$JOBS"'                                                   # Python + pytest-xdist
+TEST='cargo test --quiet -j "$JOBS"'                                                     # Rust
+```
+`$WORK` is a scratch folder on the server, and `$JOBS` is the server's core count.
+
+Commit the files, then sync:
+```sh
+git add .codefo AGENTS.md && git commit -m "Add CodeFO"
+cfo sync            # pushes main to the server's private copy
+cfo gate            # optional: run the gate here once to see it work
+```
+Before you delegate, check that the tests really pass on the server:
+```sh
+cfo farm -- 'sh -c "$TEST"'      # or write the command out
+```
+
+## 5. Your first task
+
+### 5.1 Write the spec
+```sh
+cp .codefo/tasks/TEMPLATE.md .codefo/tasks/add-search.md
+```
+Fill it in. The spec is everything the agent knows, so be exact:
+- **the behaviour**, with every value and edge case;
+- **the exact files and line ranges** (`grep -n` them yourself);
+- **a pattern to copy** (an existing function or commit);
+- **the tests**, with their names and assertions;
+- **what is out of scope.**
+
+Keep it to about 150 changed lines. [docs/TASKS.md](TASKS.md) has the checklist and the mistakes to avoid. Commit
+the spec.
+
+### 5.2 Run it
+```sh
+cfo run add-search          # returns at once: "agent started: add-search"
+cfo status add-search       # how long it has been running, and the last lines of its log
+cfo wait add-search         # blocks until it ends (put it in the background)
+```
+Only one agent runs at a time, because one GPU slot holds the whole context. Farm jobs can run alongside it.
+
+### 5.3 Review and merge
+```sh
+cfo fetch add-search                      # report + gate result + protected paths touched
+git diff main...codefo/agent/add-search   # read all of it
+cfo merge add-search                      # stages the merge in your working tree
+# run your FULL checks here (the server may have run a subset), fix anything, then:
+git commit && git push
+```
+What to look for in a review:
+- it matches the spec;
+- the tests fail without the change;
+- no invented values;
+- nothing outside the task changed.
+
+If a task fails twice, write it yourself and make the next spec smaller.
+
+## 6. Daily use
+
+- **Keep the GPU busy.** Write the next spec while one runs; your own time goes to design and review.
+- **Use the farm** for anything slow:
+  ```sh
+  cfo farm -- 'make -j"$JOBS" test'                            # full suite on all cores
+  cfo farm --ref codefo/agent/add-search -- 'make test'        # test an agent's branch
+  cfo farm --sweep 300 -j 30 -- './bin/sim --seed {i}'         # 300 seeds, failures counted
+  cfo farm-get 20261216-110022                                 # copy a run's logs here
+  ```
+- **Use the model directly.** `cfo server tunnel` puts the model's API at `http://127.0.0.1:8080/v1` on your machine.
+- **Measure.** `cfo ledger` shows every task with its duration and size. Use it to size specs.
+- **Maintain.**
+  - After a server reboot, `cfo run` restarts the model by itself, or run `cfo server up`.
+  - Delete old runs in `~/codefo/projects/*/farm/`.
+  - Update llama.cpp with `build-llama.sh`, then `restart.sh`.
+
+## 7. Other setups
+
+CodeFO is polished first on its author's setup: Rocky 8, an RTX 4090, llama.cpp, Kilo CLI and Claude Code. Each of
+these can be replaced.
+
+### 7.1 Another Linux distribution
+Install the same pieces with your package manager:
+- Ubuntu/Debian: `build-essential cmake git curl python3 nodejs`, plus the NVIDIA driver and CUDA.
+- Fedora/RHEL 9: `gcc-c++ cmake git curl python3 nodejs`.
+
+The scripts under `server/llm/` are plain shell and work as they are. `build-llama.sh` uses gcc-toolset-13 only if it
+exists.
+
+### 7.2 Another model server (Ollama, vLLM, LM Studio…)
+Add these to `~/.config/codefo/config` on your machine:
+```sh
+LLM_MANAGED=no          # CodeFO will not start or stop the model
+LLM_PORT=11434          # Ollama's port; vLLM uses 8000 by default
+LLM_HEALTH=/v1/models   # any path that answers when the model is up
+```
+Then point your agent CLI at that endpoint and model name. `cfo doctor` reports whether the model answers.
+
+### 7.3 Another agent CLI
+In `~/.config/codefo/config` set `AGENT_CMD`, the command that runs one task unattended, and `AGENT_MATCH`, a
+`pgrep -f` pattern that finds it while it runs. The prompt is in `$CFO_PROMPT`. The task file, report path and gate
+are in `$CFO_TASK_FILE`, `$CFO_REPORT` and `$CFO_GATE`. These examples are untested; check the flags against each
+tool's documentation:
+```sh
+AGENT_CMD='aider --yes-always --message "$CFO_PROMPT"';  AGENT_MATCH='[a]ider '
+AGENT_CMD='opencode run "$CFO_PROMPT"';                  AGENT_MATCH='[o]pencode run'
+```
+The CLI must be able to edit files and run shell commands without asking for confirmation.
+
+### 7.4 No GPU, CPU-only, or a single machine
+- **CPU-only server:** llama.cpp runs without CUDA. Build it without `-DGGML_CUDA=ON` and use a small model (7B at
+  Q4). Expect a few tokens per second, so give it only small tasks. The farm works fully.
+- **One machine, no server:** run `cfo setup local`. Everything happens on this machine under `~/codefo/`. This is how
+  the test suite runs, and it is handy to try CodeFO before you set up a server.
+
+### 7.5 Another captain
+`CLAUDE.md` is written for any AI agent. Codex and other agents can follow it as it is: point them at it. A human
+captain uses the same commands.
+
+## 8. Troubleshooting
+
+| Symptom | Cause and fix |
+|---|---|
+| `ssh: FAIL` in `cfo doctor` | The key is not installed. Run `ssh-copy-id -i <key>.pub user@host`. Check that the host is reachable (VPN?) |
+| `the model failed to start` | Read `~/codefo/llm/logs/llm.log` on the server. Usually the `MODEL` path is wrong, or VRAM is short (lower `CTX`) |
+| `an agent is already running` | One GPU slot. Wait (`cfo status`), or `cfo stop` to end it |
+| The agent ran out of context | The spec let it explore. Name files and line ranges ([TASKS.md](TASKS.md)) and raise `CTX` if you have VRAM |
+| The agent ends without writing code | The output limit is too low, or it wrote code in its reasoning. Set the output limit ≥ 32k; the prompt already forbids it |
+| `no branch agent/<task>` on fetch | The agent didn't push. Read `cfo log <task>`; often the gate failed and it gave up |
+| `GATE: FAIL protected paths` | The agent touched a path in `PROTECTED`. Review it; never merge it without understanding why |
+| Tests pass on your machine but fail on the server | A toolchain difference. Set `SETUP` in `.codefo/config`, or make the gate run a server-safe subset |
+| `cfo: command not found` | The link isn't on `PATH`. Run `ln -s <CodeFO>/bin/cfo ~/.local/bin/cfo` |
+
+## 9. Uninstall
+
+On your machine:
+```sh
+rm ~/.local/bin/cfo
+rm -rf ~/.config/codefo
+rm ~/.claude/skills/codefo
+```
+On the server:
+```sh
+~/codefo/llm/stop.sh; rm -rf ~/codefo
+```
+In a project: delete `.codefo/` and `AGENTS.md`, then run `git remote remove codefo`.
+
+---
+
+<p align="center">
+  <a href="../README.md">← Back to the README</a> · Made by <b>M.A. Vélez-Guerrero</b> (<a href="https://github.com/mandresve">@mandresve</a>)
+</p>
