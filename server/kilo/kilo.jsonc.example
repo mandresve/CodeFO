@@ -6,7 +6,9 @@
     "llama": {
       "npm": "@ai-sdk/openai-compatible",
       "name": "llama.cpp (local)",
-      "options": { "baseURL": "http://127.0.0.1:8080/v1", "apiKey": "none" },
+      // CodeFO gives each agent its model instance in CFO_LLM_URL (multi-GPU servers run one per GPU). For a single
+      // instance, or to use Kilo by hand, "http://127.0.0.1:8080/v1" works too.
+      "options": { "baseURL": "{env:CFO_LLM_URL}", "apiKey": "none" },
       "models": { "qwen3.8-27b": { "name": "Qwen3.8 27B", "limit": { "context": 131072, "output": 32768 } } }
     }
   },

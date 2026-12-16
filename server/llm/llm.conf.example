@@ -7,4 +7,7 @@ PORT="8080"
 CTX="131072"                 # one slot with the whole context; lower to 65536 if CUDA runs out of memory
 SLOTS="1"                    # parallel requests; each gets CTX/SLOTS tokens. Agents need the whole context: keep 1
 SERVER_BIN="$HOME/llama.cpp/build/bin/llama-server"
+# GPUs to use, one model instance each: instance k listens on PORT+k (e.g. GPUS="0 1" gives :8080 and :8081).
+# Empty: one instance on PORT that sees every GPU. Register the server with as many: cfo server add NAME host --gpus 2
+GPUS=""
 EXTRA="--temp 0.6 --top-p 0.95 --top-k 20 --min-p 0.0"   # sampling recommended for the model

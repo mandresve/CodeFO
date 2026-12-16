@@ -1,9 +1,10 @@
 #!/bin/sh
-# cfo — CodeFO, the Code First Officer. Delegate coding and testing to a local model and the CPUs of a remote
-# server, from any git project on this machine. Run `cfo help` for the commands; docs/ explains the workflow.
+# cfo — CodeFO, the Code First Officer. Delegate coding and testing to local models and the CPUs of one or more
+# servers, from any git project on this machine. Run `cfo help` for the commands; docs/ explains the workflow.
 #
-# Machine settings: ~/.config/codefo/config (HOST, KEY; `cfo setup` writes it). Project settings: .codefo/config in
-# the project (`cfo init` writes it). No password is ever stored: the server is reached with an SSH key.
+# Machine settings: ~/.config/codefo/config (`cfo setup`) and one file per server in ~/.config/codefo/servers/
+# (`cfo server add`). Project settings: .codefo/config and the setups in .codefo/setups/ (`cfo init`, `cfo use`).
+# No password is ever stored: servers are reached with an SSH key, and only this machine opens connections.
 set -u
 
 self=$0   # follow symlinks (cfo is usually linked into a bin folder on PATH)
@@ -13,28 +14,41 @@ CFO_VERSION=$(cat "$CFO_HOME/VERSION" 2>/dev/null || echo dev)
 CONF_DIR=${CODEFO_CONFIG_DIR:-$HOME/.config/codefo}
 MACHINE_CONF="$CONF_DIR/config"
 LEDGER="$CONF_DIR/ledger.tsv"
+SERVER_DIR="$CONF_DIR/servers"   # <alias>.conf per server, <alias>.facts from the last probe
+LANE_DIR="$CONF_DIR/lanes"
+STATE_DIR="$CONF_DIR/state"      # state/<project>/<task>: the server and lane of the task's last run
 
-# ---- defaults (machine config and project config override them) ----
+# ---- defaults (machine config, then a server's file, then the project config override them) ----
 HOST=""                      # user@server, or "local" (everything runs on this machine: tests, a laptop-only setup)
 KEY="$HOME/.ssh/id_ed25519_codefo"
 REMOTE_ROOT='codefo'         # relative to the server user's home
-LLM_PORT=8080
+LLM_PORT=8080                # the model's port; instance k of a multi-GPU server listens on LLM_PORT+k
 LLM_MANAGED=yes              # yes: CodeFO starts llama-server (server/llm). no: you run your own model server
 LLM_HEALTH='/v1/models'      # path that answers when the model is up (llama.cpp, Ollama, vLLM, LM Studio all serve it)
 # The agent CLI, run in the task's worktree with CFO_PROMPT, CFO_MODEL (the lane's provider/model), CFO_TASK_FILE,
-# CFO_REPORT, CFO_GATE and WORK set. ${CFO_MODEL:+...} passes the model only when the lane names one.
+# CFO_REPORT, CFO_GATE, CFO_LLM_URL (its model instance) and WORK set. ${CFO_MODEL:+...} passes the model only when
+# the lane names one.
 AGENT_CMD='~/.kilo/bin/kilo run --auto --title "$CFO_TITLE" ${CFO_MODEL:+-m "$CFO_MODEL"} "$CFO_PROMPT"'
 # Who the agent's commits are by (author and committer), whatever git config the server or the agent CLI has.
 AGENT_NAME='CodeFO'
 AGENT_EMAIL='codefo@noreply.invalid'
 [ -f "$MACHINE_CONF" ] && . "$MACHINE_CONF"
+M_HOST=$HOST; M_KEY=$KEY; M_ROOT=$REMOTE_ROOT; M_PORT=$LLM_PORT; M_MANAGED=$LLM_MANAGED; M_HEALTH=$LLM_HEALTH; M_CMD=$AGENT_CMD
+S_ALIAS=""; S_SLOTS=""; S_INSTANCES=1; S_ROLES=""; REMOTE_NAME=codefo; NAME=""
 
 die() { printf 'cfo: %s\n' "$*" >&2; exit 1; }
 say() { printf '%s\n' "$*"; }
+warn() { printf 'cfo: warn: %s\n' "$*" >&2; }
 
 # ---- transport: everything remote goes through rsh/rcp, so HOST=local runs the same flow on this machine ----
-# One SSH connection per server is reused (ControlMaster) by the many short calls cfo makes.
-ssh_opts() { printf '%s' "-i $KEY -o BatchMode=yes -o ServerAliveInterval=30 -o ConnectTimeout=10 -o ControlMaster=auto -o ControlPath=$CONF_DIR/cm/%C -o ControlPersist=120"; }
+# One SSH connection per server is reused (ControlMaster) by the many short calls cfo makes; CFO_SSH_MUX=no turns
+# it off, and it is skipped when the socket path would be too long for the system.
+ssh_opts() {
+  o="-i $KEY -o BatchMode=yes -o ServerAliveInterval=30 -o ConnectTimeout=${CFO_CONNECT_TIMEOUT:-10}"
+  if [ "${CFO_SSH_MUX:-yes}" = yes ] && [ ${#CONF_DIR} -lt 50 ]; then
+    o="$o -o ControlMaster=auto -o ControlPath=$CONF_DIR/cm/%C -o ControlPersist=120"; fi
+  printf '%s' "$o"
+}
 rsh() {   # rsh 'command' — retries once when ssh itself fails (exit 255), not when the command does
   if [ "$HOST" = local ]; then (cd "$HOME" && sh -c "$1") </dev/null; return; fi
   mkdir -p "$CONF_DIR/cm"
@@ -65,95 +79,251 @@ valid_id() {   # valid_id task|name|int VALUE — dies unless VALUE is safe to p
   esac
 }
 # A lock on this machine around "choose a slot, then register it", so two cfo processes never take the same slot.
-lock() { i=0; while ! mkdir "$CONF_DIR/lock" 2>/dev/null; do
-    if [ -n "$(find "$CONF_DIR/lock" -maxdepth 0 -mmin +1 2>/dev/null)" ]; then rmdir "$CONF_DIR/lock" 2>/dev/null; continue; fi
-    i=$((i + 1)); [ $i -lt 120 ] || die "another cfo holds $CONF_DIR/lock (remove it if no cfo is running)"; sleep 1; done; }
-unlock() { rmdir "$CONF_DIR/lock" 2>/dev/null || true; }
-need_host() { [ -n "$HOST" ] || die "no server configured: run 'cfo setup user@host'"; }
+# Stale after 10 minutes (starting a model can take a few).
+lock() { mkdir -p "$CONF_DIR"; i=0; while ! mkdir "$CONF_DIR/lock" 2>/dev/null; do
+    if [ -n "$(find "$CONF_DIR/lock" -maxdepth 0 -mmin +10 2>/dev/null)" ]; then rmdir "$CONF_DIR/lock" 2>/dev/null; continue; fi
+    i=$((i + 1)); [ $i -lt 900 ] || die "another cfo holds $CONF_DIR/lock (remove it if no cfo is running)"; sleep 1; done
+  trap 'rmdir "$CONF_DIR/lock" 2>/dev/null' EXIT; }
+unlock() { rmdir "$CONF_DIR/lock" 2>/dev/null || true; trap - EXIT; }
+inlist() { case " $2 " in *" $1 "*) return 0 ;; esac; return 1; }   # inlist WORD "list of words"
 
-# ---- project ----
+# ---- servers: ~/.config/codefo/servers/<alias>.conf. Without any, the machine config's HOST is server "default" ----
+server_names() {
+  [ -n "$M_HOST" ] && [ ! -f "$SERVER_DIR/default.conf" ] && echo default
+  for f in "$SERVER_DIR"/*.conf; do [ -f "$f" ] && basename "$f" .conf; done
+}
+use_server() {   # use_server ALIAS — make every rsh/rcp/git call that follows target this server
+  valid_id name "$1"
+  HOST=$M_HOST; KEY=$M_KEY; REMOTE_ROOT=$M_ROOT; LLM_PORT=$M_PORT; LLM_MANAGED=$M_MANAGED; LLM_HEALTH=$M_HEALTH; AGENT_CMD=$M_CMD
+  SLOTS=""; INSTANCES=1; ROLES=""
+  if [ -f "$SERVER_DIR/$1.conf" ]; then . "$SERVER_DIR/$1.conf"
+  elif [ "$1" != default ] || [ -z "$M_HOST" ]; then die "no server '$1' (cfo servers; cfo server add $1 user@host)"; fi
+  [ -n "$HOST" ] || die "server '$1' has no HOST"
+  S_ALIAS=$1; S_SLOTS=$SLOTS; S_INSTANCES=${INSTANCES:-1}; S_ROLES=$ROLES
+  if [ "$1" = default ]; then REMOTE_NAME=codefo; else REMOTE_NAME="codefo-$1"; fi
+  if [ -n "$NAME" ]; then
+    PDIR="$REMOTE_ROOT/projects/$NAME"
+    if [ "$HOST" = local ]; then REMOTE_URL="$HOME/$PDIR/origin.git"; unset GIT_SSH_COMMAND
+    else REMOTE_URL="ssh://$HOST/~/$PDIR/origin.git"; GIT_SSH_COMMAND="ssh $(ssh_opts)"; export GIT_SSH_COMMAND; mkdir -p "$CONF_DIR/cm"; fi
+  fi
+}
+# What a server has, in one SSH call: cpus, load, free memory, GPUs, model instances answering, running agents.
+probe_script() {
+  cat <<EOF
+echo "cpus \$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)"
+echo "load \$(uptime | sed 's/.*load average[s]*: *//' | tr ',' ' ' | awk '{print \$1}')"
+echo "mem \$(free -g 2>/dev/null | awk '/^Mem/{print \$7}')"
+if command -v nvidia-smi >/dev/null 2>&1; then nvidia-smi --query-gpu=name,memory.used,memory.total --format=csv,noheader 2>/dev/null | sed 's/^/gpu /'
+elif command -v rocm-smi >/dev/null 2>&1; then rocm-smi --showproductname 2>/dev/null | sed -n 's/.*Card [Ss]eries:[[:space:]]*/gpu /p'; fi
+k=0; up=0; while [ \$k -lt $S_INSTANCES ]; do curl -sf -m 3 "http://127.0.0.1:\$(($LLM_PORT + k))$LLM_HEALTH" >/dev/null 2>&1 && up=\$((up + 1)); k=\$((k + 1)); done
+echo "model \$up"
+for f in $REMOTE_ROOT/running/*; do [ -f "\$f" ] || continue; set -- \$(cat "\$f")
+  if kill -0 "\$2" 2>/dev/null; then echo "run \$1 \${3:-0} \$(basename "\$f")"; else rm -f "\$f"; fi; done
+EOF
+}
+probe_one() {
+  ( use_server "$1"; out=$(rsh "$(probe_script)" 2>/dev/null)
+    if printf '%s\n' "$out" | grep -q '^cpus '; then printf 'state up\nhost %s\n%s\n' "$HOST" "$out"
+    else printf 'state down\nhost %s\n' "$HOST"; fi ) > "$SERVER_DIR/$1.facts.$$" 2>/dev/null
+  mv "$SERVER_DIR/$1.facts.$$" "$SERVER_DIR/$1.facts"
+}
+probe_servers() { mkdir -p "$SERVER_DIR"; for s in "$@"; do probe_one "$s" & done; wait; }   # in parallel
+fact() { sed -n "s/^$2 //p" "$SERVER_DIR/$1.facts" 2>/dev/null | head -1; }                  # fact ALIAS KEY
+busy_on() { grep -c "^run $2 " "$SERVER_DIR/$1.facts" 2>/dev/null || true; }                  # busy_on ALIAS LANE
+has_role() {   # has_role agent|farm, for the current server. Default: farm everywhere; agents where a model can run
+  if [ -n "$S_ROLES" ]; then inlist "$1" "$S_ROLES"; return; fi
+  [ "$1" = farm ] && return 0
+  [ "$HOST" = local ] || [ "$LLM_MANAGED" = no ] || [ "$S_INSTANCES" -gt 1 ] || [ -n "$(fact "$S_ALIAS" gpu)" ]
+}
+local_cap() {   # slots of a local-model lane on the current server
+  if [ -n "$S_SLOTS" ]; then echo "$S_SLOTS"; elif [ "$S_INSTANCES" -gt 1 ]; then echo "$S_INSTANCES"; else echo "$L_SLOTS"; fi
+}
+
+# ---- project and setup ----
 project_root() { git rev-parse --show-toplevel 2>/dev/null || die "not inside a git repository"; }
 load_project() {
   ROOT=$(project_root); cd "$ROOT" || exit 1
   [ -f .codefo/config ] || die "this project has no .codefo/config: run 'cfo init'"
   NAME=""; MAIN=main; SETUP=":"; GATE="sh .codefo/gate.sh"; TEST="true"; PROTECTED='^(AGENTS\.md|CLAUDE\.md|\.codefo/)'
-  CONTEXT_FILES="AGENTS.md"; LANES=local
+  CONTEXT_FILES="AGENTS.md"; LANES=local; USE=""
   . ./.codefo/config
   [ -n "$NAME" ] || die ".codefo/config: NAME is empty"
-  PDIR="$REMOTE_ROOT/projects/$NAME"
-  if [ "$HOST" = local ]; then REMOTE_URL="$HOME/$PDIR/origin.git"; else REMOTE_URL="ssh://$HOST/~/$PDIR/origin.git"; fi
-  # shellcheck disable=SC2046
-  [ "$HOST" = local ] || export GIT_SSH_COMMAND="ssh $(ssh_opts)"
+  load_setup
+}
+# A setup (.codefo/setups/<name>.conf, committed) names the servers (aliases), lanes and farm servers a project uses.
+# USE in .codefo/config picks it (cfo use); CFO_USE overrides it for one command. Without one: every server.
+load_setup() {
+  SETUP_NAME=${CFO_USE:-$USE}; SERVERS=""; FARM_SERVERS=""
+  if [ -n "$SETUP_NAME" ]; then
+    valid_id name "$SETUP_NAME"
+    [ -f ".codefo/setups/$SETUP_NAME.conf" ] || die "no setup '$SETUP_NAME' (.codefo/setups/$SETUP_NAME.conf; cfo use)"
+    . "./.codefo/setups/$SETUP_NAME.conf"
+  fi
+  all=" $(server_names | tr '\n' ' ') "
+  [ -n "$SERVERS" ] || SERVERS=$all
+  [ -n "$FARM_SERVERS" ] || FARM_SERVERS=$SERVERS
+  for s in $SERVERS $FARM_SERVERS; do
+    valid_id name "$s"
+    inlist "$s" "$all" || die "setup '${SETUP_NAME:-(none)}': unknown server '$s' (cfo servers; cfo server add $s user@host)"
+  done
+  set -- $SERVERS
+  [ $# -gt 0 ] || die "no server configured: run 'cfo setup user@host' or 'cfo server add NAME user@host'"
+  use_server "$1"
 }
 ensure_remote() {
-  if git remote get-url codefo >/dev/null 2>&1; then git remote set-url codefo "$REMOTE_URL"
-  else git remote add codefo "$REMOTE_URL"; fi
+  if git remote get-url "$REMOTE_NAME" >/dev/null 2>&1; then git remote set-url "$REMOTE_NAME" "$REMOTE_URL"
+  else git remote add "$REMOTE_NAME" "$REMOTE_URL"; fi
+}
+task_server() {   # task_server TASK — use the server the task last ran on
+  f="$STATE_DIR/$NAME/$1"
+  if [ -f "$f" ]; then s=$(sed -n 's/^SERVER=//p' "$f")
+  elif inlist default "$SERVERS"; then s=default
+  else set -- $SERVERS; s=$1; fi
+  use_server "$s"
+}
+task_lane() { sed -n 's/^LANE=//p' "$STATE_DIR/$NAME/$1" 2>/dev/null; }
+sync_server() {   # push MAIN to the current server and update its clone
+  ensure_remote
+  git push -q "$REMOTE_NAME" "$MAIN:$MAIN" || die "push to $S_ALIAS failed"
+  rsh "set -e; cd $PDIR; if [ ! -d repo/.git ]; then git clone -q origin.git repo; fi; cd repo; git checkout -q $MAIN; git pull -q --ff-only origin $MAIN; git log --oneline -1"
+}
+servers_here() {   # the servers of the project's setup when inside one, else every registered server
+  if git rev-parse --show-toplevel >/dev/null 2>&1 && [ -f "$(git rev-parse --show-toplevel)/.codefo/config" ]; then
+    load_project; printf '%s\n' "$SERVERS"
+  else server_names | tr '\n' ' '; fi
 }
 
-# ---- commands ----
-cmd_setup() {   # cfo setup user@host [key]
-  host=${1:?usage: cfo setup user@host [ssh-key]}; key=${2:-$KEY}
-  mkdir -p "$CONF_DIR"
-  if [ ! -f "$key" ] && [ "$host" != local ]; then
-    say "creating the SSH key $key (no passphrase; it only opens the CodeFO server)"
-    ssh-keygen -q -t ed25519 -N "" -C "codefo@$(hostname -s)" -f "$key" || die "ssh-keygen failed"
+# ---- commands: machine and servers ----
+make_key() {   # make_key KEY HOST — create the CodeFO key when missing, and say how to install it
+  [ -f "$1" ] || [ "$2" = local ] || {
+    say "creating the SSH key $1 (no passphrase; it only opens the CodeFO servers)"
+    mkdir -p "$(dirname "$1")"
+    ssh-keygen -q -t ed25519 -N "" -C "codefo@$(hostname -s)" -f "$1" || die "ssh-keygen failed"
     say "install it once on the server (asks for the password this one time; nothing is stored):"
-    say "  ssh-copy-id -i $key.pub $host"
-  fi
-  { printf '# CodeFO machine settings (cfo setup). No passwords here.\n'
+    say "  ssh-copy-id -i $1.pub $2"; }
+}
+cmd_setup() {   # cfo setup user@host [key] — the machine's default server
+  host=${1:?usage: cfo setup user@host [ssh-key]}; key=${2:-$KEY}
+  mkdir -p "$CONF_DIR"; make_key "$key" "$host"
+  { printf '# CodeFO machine settings (cfo setup). No passwords here. More servers: cfo server add.\n'
     printf 'HOST=%s\nKEY=%s\nREMOTE_ROOT=%s\nLLM_PORT=%s\nLLM_MANAGED=%s\n' "$host" "$key" "$REMOTE_ROOT" "$LLM_PORT" "$LLM_MANAGED"
-    printf '# AGENT_CMD=%s\n' "'~/.kilo/bin/kilo run --auto --title \"\$CFO_TITLE\" \"\$CFO_PROMPT\"'"; } > "$MACHINE_CONF"
+    printf '# AGENT_CMD=%s\n' "'~/.kilo/bin/kilo run --auto --title \"\$CFO_TITLE\" \"\$CFO_PROMPT\"'"
+    printf '# AGENT_NAME=CodeFO   # author and committer of the agents commits\n'; } > "$MACHINE_CONF"
   say "saved $MACHINE_CONF; next: 'cfo server install', then 'cfo doctor'"
 }
 
-cmd_server() {   # cfo server install|up|down|status|tunnel [port]|untunnel
-  need_host
-  case "${1:-status}" in
+server_add() {   # cfo server add ALIAS user@host|local [--key K] [--root DIR] [--port P] [--slots N] [--gpus N] [--managed yes|no] [--roles 'agent farm'] [--cmd CMD]
+  alias=${1:?usage: cfo server add ALIAS user@host|local [options]}; host=${2:?usage: cfo server add ALIAS user@host|local [options]}; shift 2
+  valid_id name "$alias"
+  case "$host" in local|*@*) ;; *) die "the server is user@host or local" ;; esac
+  case "$host" in *[!A-Za-z0-9@._:-]*) die "invalid host '$host'" ;; esac
+  key=$M_KEY; root=$M_ROOT; port=$M_PORT; slots=""; gpus=1; managed=$M_MANAGED; roles=""; cmd=""
+  while [ $# -gt 0 ]; do case "$1" in
+    --key) key=$2; shift 2 ;; --root) root=$2; shift 2 ;; --port) port=$2; shift 2 ;; --slots) slots=$2; shift 2 ;;
+    --gpus) gpus=$2; shift 2 ;; --managed) managed=$2; shift 2 ;; --roles) roles=$2; shift 2 ;; --cmd) cmd=$2; shift 2 ;;
+    *) die "unknown option $1" ;; esac; done
+  valid_id int "$port"; valid_id int "$gpus"; [ -z "$slots" ] || valid_id int "$slots"
+  case "$root" in ''|/*|*[!A-Za-z0-9._/-]*) die "--root is a folder relative to the server user's home" ;; esac
+  case "$managed" in yes|no) ;; *) die "--managed is yes or no" ;; esac
+  for r in $roles; do case "$r" in agent|farm) ;; *) die "roles are agent and farm" ;; esac; done
+  mkdir -p "$SERVER_DIR"; make_key "$key" "$host"
+  { printf '# CodeFO server %s (cfo server add). No passwords here.\n' "$alias"
+    printf 'HOST=%s\nKEY=%s\nREMOTE_ROOT=%s\nLLM_PORT=%s\nLLM_MANAGED=%s\n' "$(q "$host")" "$(q "$key")" "$(q "$root")" "$port" "$managed"
+    printf 'INSTANCES=%s   # model instances (one per GPU; llm.conf GPUS on the server), on LLM_PORT, LLM_PORT+1, ...\n' "$gpus"
+    [ -n "$slots" ] && printf 'SLOTS=%s       # agents at once with the local model (default: INSTANCES)\n' "$slots"
+    [ -n "$roles" ] && printf 'ROLES=%s\n' "$(q "$roles")"
+    [ -n "$cmd" ] && printf 'AGENT_CMD=%s\n' "$(q "$cmd")"; } > "$SERVER_DIR/$alias.conf"
+  rm -f "$SERVER_DIR/$alias.facts"
+  say "server $alias: $host${slots:+, $slots slot(s)}, $gpus model instance(s); next: cfo server install --on $alias, cfo servers"
+}
+
+cmd_servers() {   # cfo servers — probe every registered server in parallel
+  names=$(server_names | tr '\n' ' ')
+  [ -n "$(printf %s "$names" | tr -d ' ')" ] || { say "no servers: cfo setup user@host, or cfo server add NAME user@host"; return 0; }
+  probe_servers $names
+  for s in $names; do
+    use_server "$s"
+    if [ "$(fact "$s" state)" != up ]; then printf '%-10s %-28s down\n' "$s" "$HOST"; continue; fi
+    L_SLOTS=1; cap=$(local_cap)
+    printf '%-10s %-28s up    cpus %-4s load %-6s mem %-6s gpus %-2s model %s/%s  agents %s/%s  %s\n' "$s" "$HOST" \
+      "$(fact "$s" cpus)" "$(fact "$s" load)" "$(fact "$s" mem | sed 's/^$/?/;s/[0-9]$/& GB/')" "$(grep -c '^gpu ' "$SERVER_DIR/$s.facts")" \
+      "$(fact "$s" model)" "$S_INSTANCES" "$(grep -c '^run ' "$SERVER_DIR/$s.facts")" "$cap" "$(has_role agent && echo 'agent+farm' || echo farm)"
+    sed -n 's/^gpu /           gpu: /p' "$SERVER_DIR/$s.facts"
+  done
+}
+
+cmd_server() {   # cfo server add|rm|install|up|down|status|tunnel [port]|untunnel [--on ALIAS]
+  sub=${1:-status}; [ $# -gt 0 ] && shift
+  case "$sub" in
+    add) server_add "$@"; return ;;
+    rm) a=${1:?usage: cfo server rm ALIAS}; valid_id name "$a"
+        [ -f "$SERVER_DIR/$a.conf" ] || die "no server '$a'"; rm -f "$SERVER_DIR/$a.conf" "$SERVER_DIR/$a.facts"; say "server $a removed"; return ;;
+  esac
+  on=""; args=""
+  while [ $# -gt 0 ]; do case "$1" in --on) on=$2; shift 2 ;; *) args="$args $1"; shift ;; esac; done
+  if [ -n "$on" ]; then valid_id name "$on"; targets=$on; else targets=$(servers_here); fi
+  case "$sub" in tunnel|untunnel) set -- $targets; targets=$1 ;; esac
+  set -- $targets; n=$#
+  for s in $targets; do
+    use_server "$s"; [ "$n" -gt 1 ] && say "== $s ($HOST)"
+    # shellcheck disable=SC2086
+    server_one "$sub" $args
+  done
+}
+server_one() {
+  case "$1" in
     install)
-      [ "$HOST" = local ] && die "server install needs a remote HOST"
+      [ "$HOST" = local ] && { say "$S_ALIAS: local, nothing to install"; return 0; }
       rsh "mkdir -p $REMOTE_ROOT/llm/logs $REMOTE_ROOT/projects"
       for f in start.sh stop.sh restart.sh status.sh build-llama.sh; do
         rcp "$CFO_HOME/server/llm/$f" "$REMOTE_ROOT/llm/$f" || die "copy of $f failed"; done
       rcp "$CFO_HOME/server/llm/llm.conf.example" "$REMOTE_ROOT/llm/llm.conf.example" || die "copy failed"
       rcp "$CFO_HOME/server/kilo/kilo.jsonc.example" "$REMOTE_ROOT/kilo.jsonc.example" || die "copy failed"
       rcp "$CFO_HOME/server/setup/rocky8.sh" "$REMOTE_ROOT/setup-rocky8.sh" || die "copy failed"
-      rsh "chmod +x $REMOTE_ROOT/llm/*.sh $REMOTE_ROOT/setup-rocky8.sh; [ -f $REMOTE_ROOT/llm/llm.conf ] || { cp $REMOTE_ROOT/llm/llm.conf.example $REMOTE_ROOT/llm/llm.conf; echo 'new llm.conf: set MODEL in ~/$REMOTE_ROOT/llm/llm.conf'; }"
+      rsh "chmod +x $REMOTE_ROOT/llm/*.sh $REMOTE_ROOT/setup-rocky8.sh; [ -f $REMOTE_ROOT/llm/llm.conf ] || { cp $REMOTE_ROOT/llm/llm.conf.example $REMOTE_ROOT/llm/llm.conf; echo 'new llm.conf: set MODEL (and GPUS) in ~/$REMOTE_ROOT/llm/llm.conf'; }"
       say "installed the model scripts in ~/$REMOTE_ROOT/llm on $HOST (docs/SERVER.md for the first setup)" ;;
     up) rsh "$REMOTE_ROOT/llm/start.sh" ;;
     down) rsh "$REMOTE_ROOT/llm/stop.sh" ;;
-    status) rsh "$REMOTE_ROOT/llm/status.sh; printf 'cpus: '; getconf _NPROCESSORS_ONLN; uptime | sed 's/.*load/load/'; ls $REMOTE_ROOT/running 2>/dev/null | sed 's/^/running: /'" ;;
+    status) rsh "[ -x $REMOTE_ROOT/llm/status.sh ] && $REMOTE_ROOT/llm/status.sh; printf 'cpus: '; getconf _NPROCESSORS_ONLN; uptime | sed 's/.*load/load/'; ls $REMOTE_ROOT/running 2>/dev/null | sed 's/^/running: /'" ;;
     tunnel)
-      port=${2:-$LLM_PORT}
+      port=${2:-$LLM_PORT}; valid_id int "$port"
       # shellcheck disable=SC2046
       pgrep -f "ssh .*-L $port:127.0.0.1:$LLM_PORT $HOST" >/dev/null || ssh $(ssh_opts) -f -N -o ExitOnForwardFailure=yes -L "$port:127.0.0.1:$LLM_PORT" "$HOST" || die "tunnel failed"
-      curl -s "http://127.0.0.1:$port/v1/models" | grep -q '"id"' && say "model API on this machine: http://127.0.0.1:$port/v1" || die "tunnel open, API not answering (cfo server up?)" ;;
+      curl -s "http://127.0.0.1:$port/v1/models" | grep -q '"id"' && say "model API of $S_ALIAS on this machine: http://127.0.0.1:$port/v1" || die "tunnel open, API not answering (cfo server up --on $S_ALIAS?)" ;;
     untunnel) pkill -f "ssh .*-L [0-9]*:127.0.0.1:$LLM_PORT $HOST" && say "tunnel closed" || say "no tunnel" ;;
-    *) die "usage: cfo server install|up|down|status|tunnel [port]|untunnel" ;;
+    *) die "usage: cfo server add|rm|install|up|down|status|tunnel [port]|untunnel [--on ALIAS]" ;;
   esac
 }
 
 cmd_doctor() {
   ok=0
   say "CodeFO $CFO_VERSION at $CFO_HOME"
-  [ -n "$HOST" ] && say "server: $HOST (key $KEY)" || { say "FAIL no server: cfo setup user@host"; return 1; }
-  if [ "$HOST" != local ] && [ ! -f "$KEY" ]; then say "FAIL key $KEY missing"; ok=1; fi
-  if rsh true 2>/dev/null; then say "ssh: ok"; else say "FAIL ssh: cannot log in with the key (ssh-copy-id -i $KEY.pub $HOST)"; return 1; fi
-  if [ "$LLM_MANAGED" = yes ]; then rsh "test -x $REMOTE_ROOT/llm/start.sh" && say "model scripts: ok" || { say "FAIL model scripts: cfo server install"; ok=1; }
-  else say "model server: yours (LLM_MANAGED=no)"; fi
-  rsh "test -x ~/.kilo/bin/kilo || command -v kilo >/dev/null" && say "agent CLI (Kilo): ok" || { say "warn: Kilo CLI not found on the server (docs/SERVER.md)"; }
-  rsh "printf 'cpus: %s  memory: %s GB free\n' \$(getconf _NPROCESSORS_ONLN) \$(free -g 2>/dev/null | awk '/Mem/{print \$7}')"
-  rsh "command -v nvidia-smi >/dev/null && nvidia-smi --query-gpu=name,memory.used,memory.total --format=csv,noheader || echo 'gpu: none'"
-  rsh "curl -sf http://127.0.0.1:$LLM_PORT$LLM_HEALTH >/dev/null" && say "model: answering on :$LLM_PORT" || say "model: not answering on :$LLM_PORT (cfo server up, or start your model server)"
+  names=$(server_names | tr '\n' ' ')
+  [ -n "$(printf %s "$names" | tr -d ' ')" ] || { say "FAIL no server: cfo setup user@host (or cfo server add NAME user@host)"; return 1; }
+  for s in $names; do
+    use_server "$s"; say "== server $s: $HOST (key $KEY)"
+    if [ "$HOST" != local ] && [ ! -f "$KEY" ]; then say "FAIL key $KEY missing"; ok=1; fi
+    if rsh true 2>/dev/null; then say "ssh: ok"; else say "FAIL ssh: cannot log in with the key (ssh-copy-id -i $KEY.pub $HOST)"; ok=1; continue; fi
+    if [ "$LLM_MANAGED" = yes ]; then rsh "test -x $REMOTE_ROOT/llm/start.sh" && say "model scripts: ok" || { [ "$HOST" = local ] || { say "FAIL model scripts: cfo server install --on $s"; ok=1; }; }
+    else say "model server: yours (LLM_MANAGED=no)"; fi
+    rsh "test -x ~/.kilo/bin/kilo || command -v kilo >/dev/null" && say "agent CLI (Kilo): ok" || say "warn: Kilo CLI not found on $s (docs/SERVER.md)"
+    rsh "printf 'cpus: %s  memory: %s GB free\n' \$(getconf _NPROCESSORS_ONLN) \$(free -g 2>/dev/null | awk '/Mem/{print \$7}')"
+    rsh "command -v nvidia-smi >/dev/null && nvidia-smi --query-gpu=name,memory.used,memory.total --format=csv,noheader || echo 'gpu: none'"
+    k=0; while [ $k -lt "$S_INSTANCES" ]; do p=$((LLM_PORT + k))
+      rsh "curl -sf http://127.0.0.1:$p$LLM_HEALTH >/dev/null" && say "model: answering on :$p" || say "model: not answering on :$p (cfo server up --on $s, or start your model server)"
+      k=$((k + 1)); done
+  done
   if git rev-parse --show-toplevel >/dev/null 2>&1; then
     if [ -f "$(git rev-parse --show-toplevel)/.codefo/config" ]; then say "project: $(sed -n 's/^NAME=//p' "$(git rev-parse --show-toplevel)/.codefo/config")"; else say "project: not initialised (cfo init)"; fi
   fi
   return $ok
 }
 
+# ---- commands: project ----
 cmd_init() {   # cfo init [name]
   ROOT=$(project_root); cd "$ROOT" || exit 1
   name=${1:-$(basename "$ROOT" | tr -c 'A-Za-z0-9._\n-' '-')}
-  mkdir -p .codefo/tasks
+  mkdir -p .codefo/tasks .codefo/setups
   if [ ! -f .codefo/config ]; then
     sed "s/^NAME=.*/NAME=$name/" "$CFO_HOME/templates/project.config" > .codefo/config
     say "wrote .codefo/config (set TEST, SETUP and PROTECTED for this project)"
@@ -162,95 +332,160 @@ cmd_init() {   # cfo init [name]
   [ -f AGENTS.md ] || { cp "$CFO_HOME/templates/AGENTS.md" AGENTS.md; say "wrote AGENTS.md (fill in the project part)"; }
   [ -f .codefo/tasks/TEMPLATE.md ] || cp "$CFO_HOME/templates/task.md" .codefo/tasks/TEMPLATE.md
   load_project
-  need_host
-  rsh "set -e; mkdir -p $PDIR/work; [ -d $PDIR/origin.git ] || git init -q --bare $PDIR/origin.git; git -C $PDIR/origin.git symbolic-ref HEAD refs/heads/$MAIN"
-  ensure_remote
-  say "project '$NAME' ready on $HOST: commit .codefo/ and AGENTS.md, then 'cfo sync'"
+  for s in $SERVERS; do
+    use_server "$s"
+    rsh "set -e; mkdir -p $PDIR/work; [ -d $PDIR/origin.git ] || git init -q --bare $PDIR/origin.git; git -C $PDIR/origin.git symbolic-ref HEAD refs/heads/$MAIN" || die "cannot prepare $s"
+    ensure_remote
+  done
+  say "project '$NAME' ready on: $SERVERS; commit .codefo/ and AGENTS.md, then 'cfo sync'"
 }
 
-cmd_sync() {
-  load_project; need_host; ensure_remote
-  git push -q codefo "$MAIN:$MAIN" || die "push to the server failed"
-  rsh "set -e; cd $PDIR; if [ ! -d repo/.git ]; then git clone -q origin.git repo; fi; cd repo; git checkout -q $MAIN; git pull -q --ff-only origin $MAIN; git log --oneline -1" \
-    | sed 's/^/server: /'
+cmd_sync() { load_project; for s in $SERVERS; do use_server "$s"; sync_server | sed "s/^/server: ($s) /"; done; }
+
+cmd_setups() {   # cfo setups [new NAME [--servers 'a b'] [--lanes 'l1 l2'] [--farm 'a b']]
+  [ "${1:-}" = new ] || { cmd_use; return; }
+  name=${2:?usage: cfo setups new NAME [--servers 'a b'] [--lanes 'local'] [--farm 'a b']}; shift 2; valid_id name "$name"
+  ROOT=$(project_root); cd "$ROOT" || exit 1; [ -f .codefo/config ] || die "run 'cfo init' first"
+  servers=$(server_names | tr '\n' ' ' | sed 's/ $//'); lanes=""; farm=""
+  while [ $# -gt 0 ]; do case "$1" in --servers) servers=$2; shift 2 ;; --lanes) lanes=$2; shift 2 ;; --farm) farm=$2; shift 2 ;;
+    *) die "unknown option $1" ;; esac; done
+  for s in $servers $farm; do valid_id name "$s"; done; for l in $lanes; do valid_id name "$l"; done
+  mkdir -p .codefo/setups
+  { printf '# CodeFO setup %s: the servers (aliases from `cfo servers`, never hosts) and lanes this project uses.\n' "$name"
+    printf '# Commit it; `cfo use %s` makes it the active one.\n' "$name"
+    printf "SERVERS='%s'\n" "$servers"
+    if [ -n "$lanes" ]; then printf "LANES='%s'\n" "$lanes"; else printf "# LANES='local'          # overrides LANES in .codefo/config\n"; fi
+    if [ -n "$farm" ]; then printf "FARM_SERVERS='%s'\n" "$farm"; else printf "# FARM_SERVERS='a b'     # servers the farm uses (default: SERVERS)\n"; fi
+  } > ".codefo/setups/$name.conf"
+  say "wrote .codefo/setups/$name.conf; next: cfo use $name"
+}
+
+cmd_use() {   # cfo use [NAME] — list the setups, or make NAME the project's active setup
+  ROOT=$(project_root); cd "$ROOT" || exit 1; [ -f .codefo/config ] || die "run 'cfo init' first"
+  cur=$(sed -n "s/^USE=['\"]*\([A-Za-z0-9_-]*\).*/\1/p" .codefo/config | tail -1)
+  if [ $# -eq 0 ]; then
+    ls .codefo/setups/*.conf >/dev/null 2>&1 || { say "no setups: every server is used (cfo setups new NAME)"; return 0; }
+    for f in .codefo/setups/*.conf; do n=$(basename "$f" .conf)
+      if [ "$n" = "$cur" ]; then m='*'; else m=' '; fi
+      printf '%s %-12s %s\n' "$m" "$n" "$(sed -n "s/^SERVERS=//p" "$f" | tr -d "'\"")"; done
+    return 0
+  fi
+  valid_id name "$1"; [ -f ".codefo/setups/$1.conf" ] || die "no setup '$1' (cfo setups new $1)"
+  if grep -q '^USE=' .codefo/config; then sed -i.bak "s/^USE=.*/USE=$1/" .codefo/config && rm -f .codefo/config.bak
+  else printf '# The active setup (.codefo/setups/), set by `cfo use`.\nUSE=%s\n' "$1" >> .codefo/config; fi
+  say "using setup $1 (commit .codefo/config to keep it for the project)"
 }
 
 # ---- lanes: where agents run. A lane is a model plus a number of slots (parallel agents).
 # ~/.config/codefo/lanes/<lane>.conf sets MODEL (provider/model for the agent CLI), SLOTS, KIND (local|api) and,
-# optionally, AGENT_CMD. Without any lane file there is one lane, "local": the server's own model, one slot.
-# A project lists the lanes it accepts in LANES (.codefo/config); api lanes send the code to that provider.
-LANE_DIR="$CONF_DIR/lanes"
+# optionally, LANE_CMD and LANE_SERVERS (the servers it may use). Without any lane file there is one lane, "local":
+# each server's own model. A local lane has slots on every server (the server's SLOTS, else INSTANCES, else the
+# lane's SLOTS); an api lane's SLOTS are one pool across servers (the provider's limit). A project lists the lanes it
+# accepts in LANES (.codefo/config or its setup); api lanes send the code to that provider.
 lane_names() { if ls "$LANE_DIR"/*.conf >/dev/null 2>&1; then for f in "$LANE_DIR"/*.conf; do basename "$f" .conf; done; else echo local; fi; }
-load_lane() {   # sets L_MODEL L_SLOTS L_KIND L_CMD for lane $1
-  MODEL=""; SLOTS=1; KIND=local; LANE_CMD=""
+load_lane() {   # sets L_MODEL L_SLOTS L_KIND L_LANECMD L_SERVERS for lane $1
+  valid_id name "$1"
+  MODEL=""; SLOTS=1; KIND=local; LANE_CMD=""; LANE_SERVERS=""
   if [ -f "$LANE_DIR/$1.conf" ]; then . "$LANE_DIR/$1.conf"
   elif [ "$1" != local ]; then die "no lane '$1' (cfo lanes; cfo lane add)"; fi
-  L_MODEL=$MODEL; L_SLOTS=$SLOTS; L_KIND=$KIND; L_CMD=${LANE_CMD:-$AGENT_CMD}
+  L_MODEL=$MODEL; L_SLOTS=$SLOTS; L_KIND=$KIND; L_LANECMD=$LANE_CMD; L_SERVERS=$LANE_SERVERS
 }
-# Running agents, across every project: ~/codefo/running/<project>__<task> holds "lane pid".
-lane_busy() {   # prints how many slots of lane $1 are taken
-  rsh "n=0; for f in $REMOTE_ROOT/running/*; do [ -f \"\$f\" ] || continue; set -- \$(cat \"\$f\"); if kill -0 \"\$2\" 2>/dev/null; then [ \"\$1\" = $(q "$1") ] && n=\$((n+1)); else rm -f \"\$f\"; fi; done; echo \$n"
+lane_fits() {   # lane_fits — may the loaded lane run on the current server? prints its capacity there
+  [ -z "$L_SERVERS" ] || inlist "$S_ALIAS" "$L_SERVERS" || return 1
+  if [ "$L_KIND" = local ]; then has_role agent || return 1; local_cap
+  else { [ -z "$S_ROLES" ] || has_role agent; } || return 1; echo "$L_SLOTS"; fi
 }
-
 cmd_lanes() {
-  need_host
-  for l in $(lane_names); do load_lane "$l"; printf '%-12s %-6s %s/%s busy  %s\n' "$l" "$L_KIND" "$(lane_busy "$l")" "$L_SLOTS" "${L_MODEL:-(agent CLI default)}"; done
+  servers=$(servers_here); probe_servers $servers
+  for l in $(lane_names); do
+    load_lane "$l"; busy=0; cap=0
+    for s in $servers; do
+      [ "$(fact "$s" state)" = up ] || continue; use_server "$s"
+      c=$(lane_fits) || continue
+      busy=$((busy + $(busy_on "$s" "$l"))); [ "$L_KIND" = local ] && cap=$((cap + c))
+    done
+    [ "$L_KIND" = api ] && cap=$L_SLOTS
+    printf '%-12s %-6s %s/%s busy  %s\n' "$l" "$L_KIND" "$busy" "$cap" "${L_MODEL:-(agent CLI default)}"
+  done
 }
-cmd_lane() {   # cfo lane add NAME --model provider/model [--slots N] [--api] [--cmd 'AGENT_CMD'] | cfo lane rm NAME
+cmd_lane() {   # cfo lane add NAME --model provider/model [--slots N] [--api] [--servers 'a b'] [--cmd CMD] | cfo lane rm NAME
   case "${1:-}" in
     add)
       name=${2:?usage: cfo lane add NAME --model provider/model [--slots N] [--api]}; shift 2
-      model=""; slots=1; kind=local; cmd=""
+      model=""; slots=1; kind=local; cmd=""; servers=""
       while [ $# -gt 0 ]; do case "$1" in --model) model=$2; shift 2 ;; --slots) slots=$2; shift 2 ;; --api) kind=api; shift ;;
-        --cmd) cmd=$2; shift 2 ;; *) die "unknown option $1" ;; esac; done
-      case "$name" in *[!A-Za-z0-9_-]*) die "lane names use letters, digits, _ -" ;; esac
+        --cmd) cmd=$2; shift 2 ;; --servers) servers=$2; shift 2 ;; *) die "unknown option $1" ;; esac; done
+      valid_id name "$name"; valid_id int "$slots"; for s in $servers; do valid_id name "$s"; done
       mkdir -p "$LANE_DIR"
-      { printf '# CodeFO lane (cfo lane add). No keys here: they live on the server (cfo secret).\n'
+      { printf '# CodeFO lane (cfo lane add). No keys here: they live on the servers (cfo secret).\n'
         printf 'MODEL=%s\nSLOTS=%s\nKIND=%s\n' "$(q "$model")" "$slots" "$kind"
+        [ -n "$servers" ] && printf 'LANE_SERVERS=%s\n' "$(q "$servers")"
         [ -n "$cmd" ] && printf 'LANE_CMD=%s\n' "$(q "$cmd")"; } > "$LANE_DIR/$name.conf"
-      say "lane $name: $model, $slots slot(s), $kind" ;;
-    rm) rm -f "$LANE_DIR/${2:?lane}.conf" && say "lane $2 removed" ;;
-    *) die "usage: cfo lane add NAME --model provider/model [--slots N] [--api] [--cmd CMD] | cfo lane rm NAME" ;;
+      say "lane $name: $model, $slots slot(s), $kind${servers:+, on $servers}" ;;
+    rm) valid_id name "${2:-}"; rm -f "$LANE_DIR/$2.conf" && say "lane $2 removed" ;;
+    *) die "usage: cfo lane add NAME --model provider/model [--slots N] [--api] [--servers 'a b'] [--cmd CMD] | cfo lane rm NAME" ;;
   esac
 }
 
-cmd_secret() {   # cfo secret NAME — read a value from stdin and store it on the server only (mode 600)
-  name=${1:?usage: cfo secret NAME   (the value is read from stdin, never stored on this machine)}; need_host
+cmd_secret() {   # cfo secret NAME [--on ALIAS] — read a value from stdin and store it on the servers only (mode 600)
+  name=${1:?usage: cfo secret NAME [--on ALIAS]   (the value is read from stdin, never stored on this machine)}; shift
   case "$name" in *[!A-Z0-9_]*) die "secret names are UPPER_CASE" ;; esac
+  on=""; [ "${1:-}" = --on ] && { on=${2:?--on ALIAS}; valid_id name "$on"; }
+  if [ -n "$on" ]; then targets=$on; else targets=$(servers_here); fi
   if [ -t 0 ]; then printf 'value for %s (hidden): ' "$name" >&2; stty -echo; read -r value; stty echo; printf '\n' >&2
-  else read -r value; fi
+  else read -r value || [ -n "$value" ]; fi
   [ -n "$value" ] || die "empty value"
-  printf 'export %s=%s\n' "$name" "$(q "$value")" | rsh_in "umask 077; mkdir -p $REMOTE_ROOT; f=$REMOTE_ROOT/secrets.env; touch \$f; grep -v '^export $name=' \$f > \$f.tmp; cat >> \$f.tmp; mv \$f.tmp \$f; chmod 600 \$f"
+  for s in $targets; do
+    use_server "$s"
+    printf 'export %s=%s\n' "$name" "$(q "$value")" | rsh_in "umask 077; mkdir -p $REMOTE_ROOT; f=$REMOTE_ROOT/secrets.env; touch \$f; grep -v '^export $name=' \$f > \$f.tmp; cat >> \$f.tmp; mv \$f.tmp \$f; chmod 600 \$f" || die "could not store $name on $s"
+    say "stored $name on $s (~/$REMOTE_ROOT/secrets.env, mode 600); agents see it as \$$name"
+  done
   value=""
-  say "stored $name on the server (~/$REMOTE_ROOT/secrets.env, mode 600); agents see it as \$$name"
 }
 
-cmd_run() {   # cfo run TASK [task-file] [--lane LANE]
-  lane=""; args=""
-  while [ $# -gt 0 ]; do case "$1" in --lane) lane=$2; shift 2 ;; *) args="$args $1"; shift ;; esac; done
-  # shellcheck disable=SC2086
-  set -- $args
-  task=${1:?usage: cfo run TASK [task-file] [--lane LANE]}; load_project; need_host
-  valid_id task "$task"
-  file=${2:-.codefo/tasks/$task.md}
-  [ -f "$file" ] || die "no task file $file (copy .codefo/tasks/TEMPLATE.md)"
-  rsh "test -f $REMOTE_ROOT/running/${NAME}__$task && kill -0 \$(cut -d' ' -f2 $REMOTE_ROOT/running/${NAME}__$task) 2>/dev/null" \
-    && die "task $task is already running"
-  if [ -n "$lane" ]; then
-    case " $LANES " in *" $lane "*) ;; *) die "this project does not accept lane '$lane' (LANES='$LANES' in .codefo/config)" ;; esac
-    load_lane "$lane"
-    [ "$(lane_busy "$lane")" -lt "$L_SLOTS" ] || die "lane $lane is full ($L_SLOTS slot(s)): cfo lanes"
-  else   # the first lane of the project with a free slot
-    for l in $LANES; do load_lane "$l"; if [ "$(lane_busy "$l")" -lt "$L_SLOTS" ]; then lane=$l; break; fi; done
-    [ -n "$lane" ] || die "every lane this project accepts is full (LANES='$LANES'): cfo lanes, or wait"
+# ---- agents ----
+# pick LANE ON — choose a lane and a server with a free slot, from fresh probes. Sets P_SERVER P_LANE.
+# Prefers, in order: the project's lane order, a server whose model already answers, the most free slots.
+pick() {
+  P_SERVER=""; P_LANE=""
+  for l in ${1:-$LANES}; do
+    load_lane "$l"
+    if [ "$L_KIND" = api ]; then used=0
+      for s in $SERVERS; do used=$((used + $(busy_on "$s" "$l"))); done
+      [ "$used" -lt "$L_SLOTS" ] || continue
+    fi
+    best=""; bestscore=-1
+    for s in ${2:-$SERVERS}; do
+      [ "$(fact "$s" state)" = up ] || continue; use_server "$s"
+      cap=$(lane_fits) || continue
+      free=$((cap - $(busy_on "$s" "$l"))); [ "$free" -gt 0 ] || continue
+      score=$free; [ "$L_KIND" = local ] && [ "$(fact "$s" model)" -gt 0 ] 2>/dev/null && score=$((score + 1000))
+      [ "$score" -gt "$bestscore" ] && { best=$s; bestscore=$score; }
+    done
+    [ -n "$best" ] && { P_SERVER=$best; P_LANE=$l; return 0; }
+  done
+  return 1
+}
+
+# run_task TASK FILE LANE ON — 0 started, 2 no free slot; dies on errors
+run_task() {
+  task=$1; file=$2; lane=$3; on=$4
+  if [ -n "$lane" ]; then inlist "$lane" "$LANES" || die "this project does not accept lane '$lane' (LANES='$LANES')"; load_lane "$lane"; fi
+  if [ -n "$on" ]; then valid_id name "$on"; inlist "$on" "$SERVERS" || die "server '$on' is not in the setup (SERVERS='$SERVERS')"; fi
+  lock
+  probe_servers $SERVERS
+  for s in $SERVERS; do
+    grep -q "^run [^ ]* [^ ]* ${NAME}__$task\$" "$SERVER_DIR/$s.facts" 2>/dev/null && { unlock; die "task $task is already running on $s"; }
+  done
+  if ! pick "$lane" "$on"; then unlock; return 2; fi
+  use_server "$P_SERVER"; load_lane "$P_LANE"; L_CMD=${L_LANECMD:-$AGENT_CMD}
+  if [ "$L_KIND" = local ] && [ "$LLM_MANAGED" = yes ] && [ "$HOST" != local ] && [ "$(fact "$P_SERVER" model)" != "$S_INSTANCES" ]; then
+    rsh "$REMOTE_ROOT/llm/start.sh" >/dev/null 2>&1 || { unlock; die "the model failed to start on $P_SERVER (cfo server status --on $P_SERVER)"; }
   fi
-  if [ "$L_KIND" = local ] && [ "$LLM_MANAGED" = yes ] && [ "$HOST" != local ]; then
-    rsh "$REMOTE_ROOT/llm/start.sh" >/dev/null 2>&1 || die "the model failed to start (cfo server status)"
-  fi
-  cmd_sync >/dev/null
-  rcp "$file" "$PDIR/work/task-$task.md"
+  sync_server >/dev/null || { unlock; die "sync with $P_SERVER failed"; }
+  rcp "$file" "$PDIR/work/task-$task.md" || { unlock; die "cannot copy the task file to $P_SERVER"; }
   prompt=$(sed -e "s/@TASK@/$task/g" -e "s|@CONTEXT@|$CONTEXT_FILES|g" "$CFO_HOME/templates/agent_prompt.txt" | tr '\n' ' ')
-  rsh_in "cd $PDIR && TASK=$(q "$task") PROJECT=$(q "$NAME") LANE=$(q "$lane") RUNNING=\$HOME/$REMOTE_ROOT/running SECRETS=\$HOME/$REMOTE_ROOT/secrets.env CFO_MAIN=$(q "$MAIN") CFO_SETUP=$(q "$SETUP") CFO_GATE=$(q "$GATE") CFO_PROMPT=$(q "$prompt") CFO_MODEL=$(q "$L_MODEL") CFO_AGENT_CMD=$(q "$L_CMD") GIT_AUTHOR_NAME=$(q "$AGENT_NAME") GIT_AUTHOR_EMAIL=$(q "$AGENT_EMAIL") GIT_COMMITTER_NAME=$(q "$AGENT_NAME") GIT_COMMITTER_EMAIL=$(q "$AGENT_EMAIL") sh -s" <<'EOF'
+  rsh_in "cd $PDIR && TASK=$(q "$task") PROJECT=$(q "$NAME") LANE=$(q "$P_LANE") ALIAS=$(q "$P_SERVER") LLM_PORT=$LLM_PORT INSTANCES=$S_INSTANCES RUNNING=\$HOME/$REMOTE_ROOT/running SECRETS=\$HOME/$REMOTE_ROOT/secrets.env CFO_MAIN=$(q "$MAIN") CFO_SETUP=$(q "$SETUP") CFO_GATE=$(q "$GATE") CFO_PROMPT=$(q "$prompt") CFO_MODEL=$(q "$L_MODEL") CFO_AGENT_CMD=$(q "$L_CMD") GIT_AUTHOR_NAME=$(q "$AGENT_NAME") GIT_AUTHOR_EMAIL=$(q "$AGENT_EMAIL") GIT_COMMITTER_NAME=$(q "$AGENT_NAME") GIT_COMMITTER_EMAIL=$(q "$AGENT_EMAIL") sh -s" <<'EOF' || { unlock; die "the agent did not start on $P_SERVER"; }
 set -e
 work=$(cd work && pwd); mkdir -p tasks "$RUNNING"
 # One worktree per task, so agents on several lanes work side by side.
@@ -259,131 +494,225 @@ git -C repo worktree remove --force "../tasks/$TASK" 2>/dev/null || rm -rf "task
 git -C repo worktree prune
 git -C repo worktree add -q -B "agent/$TASK" "../tasks/$TASK" "origin/$CFO_MAIN"
 cd "tasks/$TASK"
+# The slot: the lowest number this lane does not use here. Slot k talks to model instance k mod INSTANCES.
+used=$(for f in "$RUNNING"/*; do [ -f "$f" ] || continue; set -- $(cat "$f"); kill -0 "$2" 2>/dev/null && [ "$1" = "$LANE" ] && echo "${3:-0}"; done; true)
+k=0; while printf '%s\n' "$used" | grep -qx "$k"; do k=$((k + 1)); done
+port=$((LLM_PORT + k % INSTANCES))
 date +%s > "$work/agent-$TASK.start"; echo "$LANE" > "$work/agent-$TASK.lane"
 rm -f "$work/agent-$TASK.end" "$work/agent-report-$TASK.md"
-CFO_TITLE="agent-$TASK"
-export GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL
+CFO_TITLE="agent-$TASK"; CFO_SLOT=$k; CFO_LLM_PORT=$port; CFO_LLM_URL="http://127.0.0.1:$port/v1"
+export GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL CFO_SLOT CFO_LLM_PORT CFO_LLM_URL
 export CFO_TITLE CFO_PROMPT CFO_MODEL CFO_GATE WORK="$work" CFO_TASK="$TASK" CFO_TASK_FILE="$work/task-$TASK.md" CFO_REPORT="$work/agent-report-$TASK.md"
 reg="$RUNNING/${PROJECT}__$TASK"
 nohup sh -c "[ -f '$SECRETS' ] && . '$SECRETS'; $CFO_SETUP; $CFO_AGENT_CMD; echo \$? > '$work/agent-$TASK.end'; date +%s >> '$work/agent-$TASK.end'; rm -f '$reg'" \
   > "$work/agent-$TASK.log" 2>&1 &
-echo "$LANE $!" > "$reg"
-echo "agent started: $TASK on lane $LANE (server log: $work/agent-$TASK.log)"
+echo "$LANE $! $k" > "$reg"
+echo "agent started: $TASK on $ALIAS, lane $LANE, slot $k (server log: $work/agent-$TASK.log)"
 EOF
-  printf '%s\t%s\t%s\tstarted\t%s, %s spec lines\n' "$(date +%Y-%m-%dT%H:%M:%S)" "$NAME" "$task" "$lane" "$(wc -l < "$file" | tr -d ' ')" >> "$LEDGER"
+  mkdir -p "$STATE_DIR/$NAME"; printf 'SERVER=%s\nLANE=%s\n' "$P_SERVER" "$P_LANE" > "$STATE_DIR/$NAME/$task"
+  unlock
+  printf '%s\t%s\t%s\tstarted\t%s@%s, %s spec lines\n' "$(date +%Y-%m-%dT%H:%M:%S)" "$NAME" "$task" "$P_LANE" "$P_SERVER" "$(wc -l < "$file" | tr -d ' ')" >> "$LEDGER"
+  return 0
+}
+
+task_args() {   # parse TASK... [file] --lane L --on A --poll S into T_ARGS T_LANE T_ON T_POLL
+  T_ARGS=""; T_LANE=""; T_ON=""; T_POLL=60
+  while [ $# -gt 0 ]; do case "$1" in
+    --lane) T_LANE=${2:?--lane LANE}; shift 2 ;; --on) T_ON=${2:?--on ALIAS}; shift 2 ;; --poll) T_POLL=${2:?--poll S}; shift 2 ;;
+    *) T_ARGS="$T_ARGS $1"; shift ;; esac; done
+  [ -z "$T_LANE" ] || valid_id name "$T_LANE"; [ -z "$T_ON" ] || valid_id name "$T_ON"; valid_id int "$T_POLL"
+}
+
+cmd_run() {   # cfo run TASK [task-file] [--lane LANE] [--on ALIAS]
+  task_args "$@"; set -- $T_ARGS
+  task=${1:?usage: cfo run TASK [task-file] [--lane LANE] [--on ALIAS]}; valid_id task "$task"; load_project
+  file=${2:-.codefo/tasks/$task.md}
+  [ -f "$file" ] || die "no task file $file (copy .codefo/tasks/TEMPLATE.md)"
+  run_task "$task" "$file" "$T_LANE" "$T_ON"; rc=$?
+  [ $rc -eq 2 ] && die "no free slot on any lane this project accepts (LANES='$LANES', servers: $SERVERS): cfo lanes, cfo queue, or wait"
+  return $rc
+}
+
+cmd_queue() {   # cfo queue TASK... [--lane LANE] [--on ALIAS] [--poll S] — start each task as soon as a slot is free
+  task_args "$@"; [ -n "$T_ARGS" ] || die "usage: cfo queue TASK... [--lane L] [--on A] [--poll S]"
+  load_project
+  for task in $T_ARGS; do valid_id task "$task"; [ -f ".codefo/tasks/$task.md" ] || die "no task file .codefo/tasks/$task.md"; done
+  for task in $T_ARGS; do
+    while :; do run_task "$task" ".codefo/tasks/$task.md" "$T_LANE" "$T_ON"; [ $? -eq 2 ] || break; sleep "$T_POLL"; done
+  done
 }
 
 cmd_status() {   # cfo status [TASK]
-  load_project; need_host
-  [ "$LLM_MANAGED" = yes ] && rsh "$REMOTE_ROOT/llm/status.sh 2>/dev/null | head -1"
+  load_project
+  if [ -n "${1:-}" ]; then
+    valid_id task "$1"; task_server "$1"
+    rsh "cd $PDIR/work; l=\$(cat agent-$1.lane 2>/dev/null)@$S_ALIAS; if [ -f agent-$1.end ]; then s=\$(cat agent-$1.start); e=\$(sed -n 2p agent-$1.end); echo \"task $1 (\$l): finished, exit \$(head -1 agent-$1.end), \$(( (e-s)/60 )) min\"; elif [ -f agent-$1.start ]; then echo \"task $1 (\$l): running for \$(( (\$(date +%s)-\$(cat agent-$1.start))/60 )) min\"; else echo 'task $1: never started on $S_ALIAS'; fi; tail -n ${CFO_TAIL:-12} agent-$1.log 2>/dev/null | cut -c1-160"
+    return
+  fi
+  say "setup: ${SETUP_NAME:-(none: every server)}  lanes: $LANES"
+  probe_servers $SERVERS
+  for s in $SERVERS; do
+    use_server "$s"; say "== $s ($HOST): $(fact "$s" state)"
+    [ "$(fact "$s" state)" = up ] || continue
+    say "model: $(fact "$s" model)/$S_INSTANCES instance(s) answering; cpus $(fact "$s" cpus), load $(fact "$s" load)"
+    sed -n 's/^run \([^ ]*\) \([^ ]*\) \(.*\)/running: \3 (lane \1, slot \2)/p' "$SERVER_DIR/$s.facts"
+  done
   cmd_lanes
-  [ -n "${1:-}" ] || return 0
-  valid_id task "$1"
-  rsh "cd $PDIR/work; l=\$(cat agent-$1.lane 2>/dev/null); if [ -f agent-$1.end ]; then s=\$(cat agent-$1.start); e=\$(sed -n 2p agent-$1.end); echo \"task $1 (\$l): finished, exit \$(head -1 agent-$1.end), \$(( (e-s)/60 )) min\"; elif [ -f agent-$1.start ]; then echo \"task $1 (\$l): running for \$(( (\$(date +%s)-\$(cat agent-$1.start))/60 )) min\"; else echo 'task $1: never started'; fi; tail -n ${CFO_TAIL:-12} agent-$1.log 2>/dev/null | cut -c1-160"
 }
 
 cmd_wait() {   # cfo wait TASK... [--poll S] — blocks until every task named ends; meant for a background job
-  poll=120; tasks=""
-  while [ $# -gt 0 ]; do case "$1" in --poll) poll=$2; shift 2 ;; *) tasks="$tasks $1"; shift ;; esac; done
-  [ -n "$tasks" ] || die "usage: cfo wait TASK... [--poll S]"
-  load_project; need_host
-  valid_id int "$poll"; for task in $tasks; do valid_id task "$task"; done
-  for task in $tasks; do
+  task_args "$@"; [ -n "$T_ARGS" ] || die "usage: cfo wait TASK... [--poll S]"
+  for task in $T_ARGS; do valid_id task "$task"; done
+  load_project
+  for task in $T_ARGS; do
+    task_server "$task"
     misses=0   # a server that does not answer is tolerated 5 times in a row (a reboot, a network blip)
     while :; do
       st=$(rsh "cd $PDIR/work 2>/dev/null || exit 3; if [ -f agent-$task.end ]; then echo end; elif [ -f agent-$task.start ]; then echo run; else echo none; fi" 2>/dev/null)
       case "$st" in
         end) break ;;
         run) misses=0 ;;
-        none) die "task $task was never started" ;;
-        *) misses=$((misses + 1)); [ $misses -lt 5 ] || die "the server of task $task does not answer (5 tries)"; say "warn: no answer about $task, retrying" >&2 ;;
+        none) die "task $task was never started on $S_ALIAS" ;;
+        *) misses=$((misses + 1)); [ $misses -lt 5 ] || die "$S_ALIAS does not answer about task $task (5 tries)"; warn "no answer from $S_ALIAS about $task, retrying" ;;
       esac
-      sleep "$poll"
+      sleep "$T_POLL"
     done
-    rsh "cd $PDIR/work; s=\$(cat agent-$task.start); e=\$(sed -n 2p agent-$task.end); echo \"task $task (\$(cat agent-$task.lane 2>/dev/null)): finished, exit \$(head -1 agent-$task.end), \$(( (e-s)/60 )) min\""
+    rsh "cd $PDIR/work; s=\$(cat agent-$task.start); e=\$(sed -n 2p agent-$task.end); echo \"task $task (\$(cat agent-$task.lane 2>/dev/null)@$S_ALIAS): finished, exit \$(head -1 agent-$task.end), \$(( (e-s)/60 )) min\""
   done
 }
 
 cmd_fetch() {   # cfo fetch TASK
-  task=${1:?usage: cfo fetch TASK}; valid_id task "$task"; load_project; need_host; ensure_remote
-  git fetch -q codefo "agent/$task:refs/remotes/codefo/agent/$task" || die "no branch agent/$task on the server yet"
+  task=${1:?usage: cfo fetch TASK}; valid_id task "$task"; load_project; task_server "$task"; ensure_remote
+  git fetch -q "$REMOTE_NAME" "+agent/$task:refs/remotes/codefo/agent/$task" || die "no branch agent/$task on $S_ALIAS yet"
   ref="codefo/agent/$task"
-  say "fetched $ref: $(git rev-list --count "$MAIN..$ref") commits, $(git diff --shortstat "$MAIN...$ref")"
+  say "fetched $ref from $S_ALIAS: $(git rev-list --count "$MAIN..$ref") commits, $(git diff --shortstat "$MAIN...$ref")"
   say "--- report"
   rsh "cat $PDIR/work/agent-report-$task.md 2>/dev/null || echo '(no report written)'"
   say "--- protected paths touched"
   git diff --name-only "$MAIN...$ref" | grep -E "$PROTECTED" || say "(none)"
   rsh "cat $PDIR/work/agent-$task.start $PDIR/work/agent-$task.end $PDIR/work/agent-$task.lane 2>/dev/null" | tr '\n' ' ' | {
     read -r s code e l _ || true
-    [ -n "${e:-}" ] && printf '%s\t%s\t%s\tfinished\t%s, exit %s, %s min, %s\n' "$(date +%Y-%m-%dT%H:%M:%S)" "$NAME" "$task" "${l:-?}" "$code" "$(( (e - s) / 60 ))" "$(git diff --shortstat "$MAIN...$ref" | tr -d '\n')" >> "$LEDGER"; }
+    [ -n "${e:-}" ] && printf '%s\t%s\t%s\tfinished\t%s@%s, exit %s, %s min, %s\n' "$(date +%Y-%m-%dT%H:%M:%S)" "$NAME" "$task" "${l:-?}" "$S_ALIAS" "$code" "$(( (e - s) / 60 ))" "$(git diff --shortstat "$MAIN...$ref" | tr -d '\n')" >> "$LEDGER"; }
   say "review: git diff $MAIN...$ref   then: cfo merge $task"
 }
 
 cmd_merge() {   # cfo merge TASK — stage the agent's branch as a merge into MAIN (no commit, no push)
-  task=${1:?usage: cfo merge TASK}; valid_id task "$task"; load_project
+  task=${1:?usage: cfo merge TASK}; valid_id task "$task"; ROOT=$(project_root); cd "$ROOT" || exit 1
+  MAIN=$(sed -n "s/^MAIN=\([A-Za-z0-9._/-]*\).*/\1/p" .codefo/config | tail -1); MAIN=${MAIN:-main}
   ref="codefo/agent/$task"
+  git rev-parse -q --verify "$ref" >/dev/null || die "no $ref here: cfo fetch $task first"
   [ -z "$(git status --porcelain --untracked-files=no)" ] || die "commit or stash local changes first"
   git checkout -q "$MAIN" || die "cannot check out $MAIN"
   git merge --no-ff --no-commit "$ref" >/dev/null 2>&1 || { git merge --abort 2>/dev/null; die "merge conflicts: merge $ref by hand"; }
   say "merged $ref into the working tree (not committed). Run the project's full checks, fix, then commit and push."
 }
 
-cmd_log() { task=${1:?usage: cfo log TASK}; valid_id task "$task"; load_project; need_host; rsh "cat $PDIR/work/agent-$task.log"; }
+cmd_log() { task=${1:?usage: cfo log TASK}; valid_id task "$task"; load_project; task_server "$task"; rsh "cat $PDIR/work/agent-$task.log"; }
 
 cmd_stop() {   # cfo stop TASK — stop one agent (the model keeps running)
-  task=${1:?usage: cfo stop TASK}; valid_id task "$task"; load_project; need_host
-  rsh "f=$REMOTE_ROOT/running/${NAME}__$task; [ -f \$f ] || { echo 'task $task is not running'; exit 0; }; p=\$(cut -d' ' -f2 \$f); pkill -P \$p 2>/dev/null; kill \$p 2>/dev/null; rm -f \$f; echo 'stopped $task'"
+  task=${1:?usage: cfo stop TASK}; valid_id task "$task"; load_project; task_server "$task"
+  rsh "f=$REMOTE_ROOT/running/${NAME}__$task; [ -f \$f ] || { echo 'task $task is not running on $S_ALIAS'; exit 0; }; p=\$(cut -d' ' -f2 \$f); pkill -P \$p 2>/dev/null; kill \$p 2>/dev/null; rm -f \$f; echo 'stopped $task on $S_ALIAS'"
 }
 
 cmd_gate() { load_project; sh -c "$GATE"; }
 
-# cfo farm — the server's CPUs. Runs in a fresh checkout of MAIN (or --ref), never in the agent's clone.
-#   cfo farm [--ref REF] -- COMMAND           one command, all cores (JOBS = CPU count is exported)
-#   cfo farm [--ref REF] --sweep N [-j J] -- COMMAND    N runs in parallel; {i} in COMMAND becomes 0..N-1;
-#                                                        each run's output: farm/<id>/run-<i>.log, summary printed
-cmd_farm() {
-  load_project; need_host
-  ref="$MAIN"; sweep=0; jobs=""; while [ $# -gt 0 ]; do case "$1" in
-    --ref) ref=$2; shift 2 ;; --sweep) sweep=$2; shift 2 ;; -j) jobs=$2; shift 2 ;; --) shift; break ;; *) break ;; esac; done
-  [ $# -gt 0 ] || die "usage: cfo farm [--ref REF] [--sweep N [-j J]] -- COMMAND"
-  cmd="$*"
-  ensure_remote
-  case "$ref" in
-    codefo/*) ref=${ref#codefo/} ;;   # a branch already on the server (e.g. an agent's)
-    *) git push -q -f codefo "$ref:refs/heads/cfo-farm" || die "cannot push $ref to the server"; ref=cfo-farm ;;
-  esac
-  id=$(date +%Y%m%d-%H%M%S)
-  say "farm $id on $HOST ($ref)"
-  rsh_in "cd $PDIR && ID=$(q "$id") REF=$(q "$ref") SWEEP=$(q "$sweep") J=$(q "$jobs") CFO_SETUP=$(q "$SETUP") CMD=$(q "$cmd") sh -s" <<'EOF'
+# ---- farm: the servers' CPUs. Runs in a fresh checkout of MAIN (or --ref), never in an agent's clone.
+#   cfo farm [--ref REF] [--on ALIAS] -- COMMAND       one command, all cores of one server (the least loaded, or --on)
+#   cfo farm [--ref REF] --sweep N [-j J] -- COMMAND   N runs split over FARM_SERVERS in proportion to their CPUs;
+#                                                      {i} becomes 0..N-1; run-<i>.log on the server that ran i
+farm_script() {
+  cat <<'EOF'
 set -e
-mkdir -p farm; rm -rf "farm/$ID"; mkdir -p "farm/$ID"
+mkdir -p "farm/$ID"; rm -rf "farm/$ID/src"
 git clone -q --shared origin.git "farm/$ID/src"; cd "farm/$ID/src"; git checkout -q "$REF"
 WORK=$(cd .. && pwd)/work; JOBS=${CFO_JOBS:-$(getconf _NPROCESSORS_ONLN)}; export WORK JOBS; mkdir -p "$WORK"
 eval "$CFO_SETUP"
 set +e
 start=$(date +%s)
-if [ "$SWEEP" -gt 0 ]; then
+if [ "$TO" -ge 0 ]; then
   export CMD
-  seq 0 $((SWEEP - 1)) | xargs -P "${J:-$JOBS}" -I{} sh -c 'i={}; sh -c "$(printf %s "$CMD" | sed "s/{i}/$i/g")" > ../run-$i.log 2>&1; echo $? > ../run-$i.code'
-  fails=$(grep -L '^0$' ../run-*.code | wc -l | tr -d ' ')
-  echo "sweep: $SWEEP runs, $fails failed, $(( $(date +%s) - start )) s (logs: farm/$ID)"
-  [ "$fails" -eq 0 ] || grep -L '^0$' ../run-*.code | head -5 | sed 's/^/  failed: /'
+  seq "$FROM" "$TO" | xargs -P "${J:-$JOBS}" -I{} sh -c 'i={}; sh -c "$(printf %s "$CMD" | sed "s/{i}/$i/g")" > ../run-$i.log 2>&1; echo $? > ../run-$i.code'
+  fails=0; for i in $(seq "$FROM" "$TO"); do [ "$(cat ../run-$i.code 2>/dev/null)" = 0 ] || { fails=$((fails + 1)); echo "failed $i"; }; done
+  echo "part $((TO - FROM + 1)) $fails $(( $(date +%s) - start ))"
 else
   sh -c "$CMD" > ../run.log 2>&1; code=$?
-  tail -n 15 ../run.log; echo "exit $code, $(( $(date +%s) - start )) s (log: farm/$ID/run.log)"
+  tail -n 15 ../run.log; echo "exit $code, $(( $(date +%s) - start )) s (log: farm/$ID/run.log on $ALIAS)"
 fi
 cd ../..; rm -rf "$ID/src"
 EOF
 }
+farm_push() {   # farm_push REF — put REF on the current server as cfo-farm; prints the ref to check out there
+  if sha=$(git rev-parse -q --verify "$1^{commit}"); then
+    ensure_remote; git push -q -f "$REMOTE_NAME" "$sha:refs/heads/cfo-farm" || die "cannot push $1 to $S_ALIAS"; echo cfo-farm
+  else case "$1" in codefo/*) echo "${1#codefo/}" ;; *) die "unknown ref $1" ;; esac; fi
+}
+farm_part() {   # farm_part ALIAS FROM TO REF — runs on the current server; TO=-1 runs the command once
+  rsh_in "cd $PDIR && ID=$(q "$id") REF=$(q "$4") FROM=$2 TO=$3 ALIAS=$(q "$1") J=$(q "$jobs") CFO_SETUP=$(q "$SETUP") CMD=$(q "$cmd") sh -s" < "$tmp/script"
+}
+cmd_farm() {
+  load_project
+  ref="$MAIN"; sweep=0; jobs=""; on=""
+  while [ $# -gt 0 ]; do case "$1" in
+    --ref) ref=$2; shift 2 ;; --sweep) sweep=$2; shift 2 ;; -j) jobs=$2; shift 2 ;; --on) on=$2; shift 2 ;; --) shift; break ;; *) break ;; esac; done
+  [ $# -gt 0 ] || die "usage: cfo farm [--ref REF] [--on ALIAS] [--sweep N [-j J]] -- COMMAND"
+  [ "$sweep" = 0 ] || valid_id int "$sweep"; [ -z "$jobs" ] || valid_id int "$jobs"
+  cmd="$*"; id="$(date +%Y%m%d-%H%M%S)-$$"
+  if [ -n "$on" ]; then valid_id name "$on"; inlist "$on" "$SERVERS $FARM_SERVERS" || die "server '$on' is not in the setup"; cands=$on
+  else cands=$FARM_SERVERS; fi
+  probe_servers $cands
+  up=""; for s in $cands; do [ "$(fact "$s" state)" = up ] && { use_server "$s"; has_role farm && up="$up $s"; }; done
+  [ -n "$up" ] || die "no farm server answers (cfo servers)"
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/cfo-farm.XXXXXX"); farm_script > "$tmp/script"
+  if [ "$sweep" = 0 ]; then
+    best=""; bestload=""
+    for s in $up; do l=$(awk -v l="$(fact "$s" load)" -v c="$(fact "$s" cpus)" 'BEGIN{ printf "%.4f", (l + 0) / ((c + 0) > 0 ? c : 1) }')
+      if [ -z "$best" ] || awk -v a="$l" -v b="$bestload" 'BEGIN{ exit !(a < b) }'; then best=$s; bestload=$l; fi; done
+    use_server "$best"; r=$(farm_push "$ref") || die "cannot put $ref on $best"
+    say "farm $id on $best ($ref)"
+    farm_part "$best" 0 -1 "$r"; rc=$?; rm -rf "$tmp"; return $rc
+  fi
+  # Split 0..N-1 into contiguous ranges, in proportion to each server's CPUs (or -j); every run happens exactly once.
+  set -- $up; W=0; for s in $up; do w=${jobs:-$(fact "$s" cpus)}; W=$((W + ${w:-1})); done
+  say "farm $id ($sweep runs on$up, $ref)"
+  cum=0; parts=""; start=$(date +%s)
+  for s in $up; do
+    w=${jobs:-$(fact "$s" cpus)}; from=$((sweep * cum / W)); cum=$((cum + ${w:-1})); to=$((sweep * cum / W - 1))
+    [ "$to" -ge "$from" ] || continue
+    use_server "$s"; r=$(farm_push "$ref") || die "cannot put $ref on $s"
+    ( farm_part "$s" "$from" "$to" "$r" > "$tmp/$s.out" 2>&1; echo $? > "$tmp/$s.rc" ) &
+    parts="$parts $s:$from-$to"
+  done
+  wait
+  total=0; fails=0; lines=""; failed=""
+  for p in $parts; do s=${p%%:*}; range=${p#*:}
+    if part=$(grep '^part ' "$tmp/$s.out"); then set -- $part
+      total=$((total + $2)); fails=$((fails + $3)); lines="$lines
+  $s: runs $range, $3 failed, $4 s"
+      failed="$failed$(sed -n "s/^failed \(.*\)/  failed: run \1 ($s)/p" "$tmp/$s.out")
+"
+    else lines="$lines
+  $s: runs $range did not run: $(tail -n 2 "$tmp/$s.out" | tr '\n' ' ')"; fi
+  done
+  say "sweep: $total runs, $fails failed, $(( $(date +%s) - start )) s (logs: farm/$id on each server; cfo farm-get $id)$lines"
+  [ "$total" -eq "$sweep" ] || say "warn: $((sweep - total)) of $sweep runs did not run"
+  printf '%s' "$failed" | grep . | head -5
+  rm -rf "$tmp"
+  [ "$fails" -eq 0 ] && [ "$total" -eq "$sweep" ]
+}
 
-cmd_farm_get() {   # cfo farm-get ID [dest] — copy a farm run's logs here
-  id=${1:?usage: cfo farm-get ID [dest]}; dest=${2:-farm-$id}; load_project; need_host
-  mkdir -p "$dest"
-  if [ "$HOST" = local ]; then cp "$HOME/$PDIR/farm/$id/"*.log "$HOME/$PDIR/farm/$id/"*.code "$dest/" 2>/dev/null
-  else
-    # shellcheck disable=SC2046
-    scp -q $(ssh_opts) "$HOST:$PDIR/farm/$id/*.log" "$HOST:$PDIR/farm/$id/*.code" "$dest/" 2>/dev/null; fi
-  say "copied to $dest"
+cmd_farm_get() {   # cfo farm-get ID [dest] — copy a farm run's logs here, from every server that has a part
+  id=${1:?usage: cfo farm-get ID [dest]}; case "$id" in *[!0-9-]*) die "invalid farm id '$id'" ;; esac
+  dest=${2:-farm-$id}; load_project
+  mkdir -p "$dest"; n=0
+  for s in $(printf '%s\n' $SERVERS $FARM_SERVERS | awk '!seen[$0]++'); do
+    use_server "$s"
+    if [ "$HOST" = local ]; then cp "$HOME/$PDIR/farm/$id/"*.log "$HOME/$PDIR/farm/$id/"*.code "$dest/" 2>/dev/null && n=$((n + 1))
+    else
+      # shellcheck disable=SC2046
+      scp -q $(ssh_opts) "$HOST:$PDIR/farm/$id/*.log" "$HOST:$PDIR/farm/$id/*.code" "$dest/" 2>/dev/null && n=$((n + 1)); fi
+  done
+  [ $n -gt 0 ] || die "no server has farm/$id"
+  say "copied to $dest from $n server(s)"
 }
 
 cmd_ledger() { [ -f "$LEDGER" ] && column -t -s "$(printf '\t')" "$LEDGER" | tail -n "${1:-20}" || say "no tasks yet"; }
@@ -397,26 +726,34 @@ cmd_skill() {   # cfo install-skill — make the CodeFO skill available to Claud
 
 usage() {
   cat <<EOF
-cfo $CFO_VERSION — CodeFO: delegate coding and testing to the server's local model and CPUs
+cfo $CFO_VERSION — CodeFO: delegate coding and testing to the local models and CPUs of your servers
 
-Machine:  setup user@host [key] | doctor | server install|up|down|status|tunnel [port]|untunnel | install-skill
-Project:  init [name] | sync | gate
-Agent:    run TASK [file] [--lane L] | status [TASK] | wait TASK... [--poll S] | log TASK | fetch TASK | merge TASK | stop TASK
-Lanes:    lanes | lane add NAME --model provider/model [--slots N] [--api] [--cmd CMD] | lane rm NAME | secret NAME
-CPUs:     farm [--ref REF] [--sweep N [-j J]] -- COMMAND | farm-get ID [dest]
+Machine:  setup user@host [key] | doctor | install-skill
+Servers:  servers | server add ALIAS user@host|local [--gpus N] [--slots N] [--root DIR] [--port P] [--roles R] [--managed yes|no]
+          server rm ALIAS | server install|up|down|status|tunnel [port]|untunnel [--on ALIAS]
+Project:  init [name] | sync | gate | use [SETUP] | setups new NAME [--servers 'a b'] [--lanes L] [--farm 'a b']
+Agent:    run TASK [file] [--lane L] [--on A] | queue TASK... [--poll S] | status [TASK] | wait TASK... [--poll S]
+          log TASK | fetch TASK | merge TASK | stop TASK
+Lanes:    lanes | lane add NAME --model provider/model [--slots N] [--api] [--servers 'a b'] [--cmd CMD] | lane rm NAME
+          secret NAME [--on ALIAS]
+CPUs:     farm [--ref REF] [--on A] [--sweep N [-j J]] -- COMMAND | farm-get ID [dest]
 History:  ledger [n]
 
-Docs: $CFO_HOME/README.md, CLAUDE.md (for the coordinating agent), docs/
+Docs: $CFO_HOME/README.md, docs/MANUAL.md, CLAUDE.md (for the coordinating agent)
 EOF
 }
 
 case "${1:-help}" in
   setup) shift; cmd_setup "$@" ;;
   doctor) cmd_doctor ;;
+  servers) shift; cmd_servers "$@" ;;
   server) shift; cmd_server "$@" ;;
   init) shift; cmd_init "$@" ;;
   sync) cmd_sync ;;
+  use) shift; cmd_use "$@" ;;
+  setups) shift; cmd_setups "$@" ;;
   run) shift; cmd_run "$@" ;;
+  queue) shift; cmd_queue "$@" ;;
   status) shift; cmd_status "$@" ;;
   wait) shift; cmd_wait "$@" ;;
   log) shift; cmd_log "$@" ;;

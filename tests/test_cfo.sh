@@ -90,5 +90,8 @@ check "slots free again after the run" '"$CFO" lanes | grep cloud | grep -q "0/2
 check "stop ends a running task" 'FAKE_SLEEP=30 "$CFO" run p5 >/dev/null && "$CFO" stop p5 | grep -q stopped && "$CFO" lanes | grep local | grep -q "0/1"'
 check "doctor passes locally" '"$CFO" doctor | grep -q "ssh: ok"'
 
+# Several servers, setups, distributed farm, per-GPU instances: their own suite, run from here too.
+check "the multi-server suite passes" 'sh "$CFO_HOME/tests/test_multi.sh" > "$T/multi.log" 2>&1 || { tail -n 20 "$T/multi.log"; false; }'
+
 echo "cfo tests: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
