@@ -6,7 +6,9 @@
 # the project (`cfo init` writes it). No password is ever stored: the server is reached with an SSH key.
 set -u
 
-CFO_HOME=$(cd "$(dirname "$0")/.." && pwd)
+self=$0   # follow symlinks (cfo is usually linked into a bin folder on PATH)
+while [ -L "$self" ]; do link=$(readlink "$self"); case "$link" in /*) self=$link ;; *) self=$(dirname "$self")/$link ;; esac; done
+CFO_HOME=$(cd "$(dirname "$self")/.." && pwd)
 CFO_VERSION=$(cat "$CFO_HOME/VERSION" 2>/dev/null || echo dev)
 CONF_DIR=${CODEFO_CONFIG_DIR:-$HOME/.config/codefo}
 MACHINE_CONF="$CONF_DIR/config"
@@ -78,10 +80,12 @@ cmd_server() {   # cfo server install|up|down|status|tunnel [port]|untunnel
     install)
       [ "$HOST" = local ] && die "server install needs a remote HOST"
       rsh "mkdir -p $REMOTE_ROOT/llm/logs $REMOTE_ROOT/projects"
-      for f in start.sh stop.sh restart.sh status.sh build-llama.sh; do rcp "$CFO_HOME/server/llm/$f" "$REMOTE_ROOT/llm/$f"; done
-      rsh "chmod +x $REMOTE_ROOT/llm/*.sh; [ -f $REMOTE_ROOT/llm/llm.conf ] || echo missing" | grep -q missing \
-        && { rcp "$CFO_HOME/server/llm/llm.conf.example" "$REMOTE_ROOT/llm/llm.conf"; say "copied llm.conf.example: edit $REMOTE_ROOT/llm/llm.conf on the server (MODEL path)"; }
-      rcp "$CFO_HOME/server/setup/rocky8.sh" "$REMOTE_ROOT/setup-rocky8.sh"
+      for f in start.sh stop.sh restart.sh status.sh build-llama.sh; do
+        rcp "$CFO_HOME/server/llm/$f" "$REMOTE_ROOT/llm/$f" || die "copy of $f failed"; done
+      rcp "$CFO_HOME/server/llm/llm.conf.example" "$REMOTE_ROOT/llm/llm.conf.example" || die "copy failed"
+      rcp "$CFO_HOME/server/kilo/kilo.jsonc.example" "$REMOTE_ROOT/kilo.jsonc.example" || die "copy failed"
+      rcp "$CFO_HOME/server/setup/rocky8.sh" "$REMOTE_ROOT/setup-rocky8.sh" || die "copy failed"
+      rsh "chmod +x $REMOTE_ROOT/llm/*.sh $REMOTE_ROOT/setup-rocky8.sh; [ -f $REMOTE_ROOT/llm/llm.conf ] || { cp $REMOTE_ROOT/llm/llm.conf.example $REMOTE_ROOT/llm/llm.conf; echo 'new llm.conf: set MODEL in ~/$REMOTE_ROOT/llm/llm.conf'; }"
       say "installed the model scripts in ~/$REMOTE_ROOT/llm on $HOST (docs/SERVER.md for the first setup)" ;;
     up) rsh "$REMOTE_ROOT/llm/start.sh" ;;
     down) rsh "$REMOTE_ROOT/llm/stop.sh" ;;

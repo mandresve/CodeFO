@@ -63,6 +63,8 @@ check "farm runs on MAIN" 'printf "%s" "$out" | grep -q "value=42" && printf "%s
 out=$("$CFO" farm --sweep 6 -j 3 -- 'test {i} -ne 4')
 check "sweep counts failures" 'printf "%s" "$out" | grep -q "sweep: 6 runs, 1 failed"'
 check "ledger records tasks" '"$CFO" ledger | grep -q feat'
+ln -s "$CFO" "$HOME/bin/cfo-link"
+check "cfo works through a symlink" '"$HOME/bin/cfo-link" help | grep -q "farm"'
 check "doctor passes locally" '"$CFO" doctor | grep -q "ssh: ok"'
 
 echo "cfo tests: $pass passed, $fail failed"
