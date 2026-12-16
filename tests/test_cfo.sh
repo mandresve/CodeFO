@@ -44,14 +44,15 @@ check "init made the bare repo" '[ -d "$HOME/codefo/projects/demo/origin.git" ]'
 check "sync clones on the server" '"$CFO" sync | grep -q "server:" && [ -d "$HOME/codefo/projects/demo/repo/.git" ]'
 
 check "run starts the agent" '"$CFO" run feat | grep -q "agent started"'
-check "wait returns when done" '"$CFO" wait feat 1 | grep -q "finished, exit 0"'
+check "wait returns when done" '"$CFO" wait feat --poll 1 | grep -q "finished, exit 0"'
 out=$("$CFO" fetch feat)
 check "fetch prints the report and gate" 'printf "%s" "$out" | grep -q "GATE: PASS"'
 check "fetch sees no protected paths" 'printf "%s" "$out" | grep -A1 "protected paths" | grep -q "(none)"'
+check "the agent commits as CodeFO, whatever git config the server has" '[ "$(git log -1 --format="%an|%cn" codefo/agent/feat)" = "CodeFO|CodeFO" ]'
 check "merge stages the branch" '"$CFO" merge feat | grep -q merged && [ -f feature.txt ]'
 git commit -qm "Merge feat"
 
-"$CFO" run bad >/dev/null; "$CFO" wait bad 1 >/dev/null
+"$CFO" run bad >/dev/null; "$CFO" wait bad --poll 1 >/dev/null
 check "the gate fails a protected change" '"$CFO" fetch bad | grep -q "GATE: FAIL"'
 check "fetch lists the protected path" '"$CFO" fetch bad | grep -A2 "protected paths" | grep -q AGENTS.md'
 
