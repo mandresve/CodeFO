@@ -36,5 +36,5 @@ spec more than anything else.
 
 ## Example
 
-Dominion's `hero-tomes` task: about 70 lines of spec, about 130 lines of code plus 150 of tests. The model finished it
+The first project's `hero-tomes` task: about 70 lines of spec, about 130 lines of code plus 150 of tests. The model finished it
 on the first run in about 35 minutes. The review fixed one line of indentation and one merge conflict in a log.

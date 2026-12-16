@@ -26,7 +26,7 @@ echo "value=42" > feature.txt
 git add -A && git commit -qm "Add feature" -m "Agent: fake"
 sh -c "$CFO_GATE" > "$WORK/gate.out" 2>&1
 git push -q -u origin "agent/$CFO_TASK"
-{ echo "# report $CFO_TASK model=${CFO_MODEL:-none} key=${TEST_KEY:+present}"; tail -n 1 "$WORK/gate.out"; } > "$CFO_REPORT"
+{ echo "# report $CFO_TASK model=${CFO_MODEL:-none} key=${TEST_KEY:+present} proj=${CFO_PROJECT_DIR:-none}"; tail -n 1 "$WORK/gate.out"; } > "$CFO_REPORT"
 EOF
 chmod +x "$HOME/bin/fake-agent"
 # The agent command carries the test folder so AGENT_MATCH never sees a real agent on the same machine.
@@ -70,6 +70,19 @@ check "cfo works through a symlink" '"$HOME/bin/cfo-link" help | grep -q "farm"'
 "$CFO" lane add local --model llama/test >/dev/null
 "$CFO" lane add cloud --model google/test-model --slots 2 --api >/dev/null
 printf 's3cret value' | "$CFO" secret TEST_KEY >/dev/null
+# Agent presets: codex and claude default to their provider's cloud (api); codex --oss runs a model on the machine.
+"$CFO" lane add cx --agent codex --slots 2 --servers 'default' >/dev/null
+check "lane --agent codex writes a sandboxed codex command" 'grep -q "^KIND=api" "$CODEFO_CONFIG_DIR/lanes/cx.conf" && grep -q "codex exec --sandbox workspace-write --add-dir" "$CODEFO_CONFIG_DIR/lanes/cx.conf"'
+"$CFO" lane add ox --agent codex --oss ollama --model qwen3-coder:30b >/dev/null
+check "lane --oss is a local lane with the provider" 'grep -q "^KIND=local" "$CODEFO_CONFIG_DIR/lanes/ox.conf" && grep -q -- "--oss --local-provider ollama" "$CODEFO_CONFIG_DIR/lanes/ox.conf"'
+"$CFO" lane add cc --agent claude --model haiku >/dev/null
+check "lane --agent claude writes a print-mode command" 'grep -q "^KIND=api" "$CODEFO_CONFIG_DIR/lanes/cc.conf" && grep -q "claude -p" "$CODEFO_CONFIG_DIR/lanes/cc.conf"'
+check "lanes shows the agent" '"$CFO" lanes | grep "^cx" | grep -q codex'
+check "--oss needs codex" '! "$CFO" lane add bad --oss ollama 2>/dev/null'
+check "an unknown agent is refused" '! "$CFO" lane add bad --agent zz 2>/dev/null'
+check "--agent and --cmd together are refused" '! "$CFO" lane add bad --agent codex --cmd true 2>/dev/null'
+check "a bad model name is refused" '! "$CFO" lane add bad --model "a;b" 2>/dev/null'
+"$CFO" lane rm cx >/dev/null; "$CFO" lane rm ox >/dev/null; "$CFO" lane rm cc >/dev/null
 check "the secret is stored on the server only, mode 600" 'grep -q "^export TEST_KEY=" "$HOME/codefo/secrets.env" && [ "$(ls -l "$HOME/codefo/secrets.env" | cut -c1-10)" = "-rw-------" ] && ! grep -rq s3cret "$CODEFO_CONFIG_DIR"'
 for t in p1 p2 p3 p4 p5; do cp .codefo/tasks/TEMPLATE.md .codefo/tasks/$t.md; done
 check "a lane the project does not accept is refused" '! "$CFO" run p1 --lane cloud 2>/dev/null'
@@ -85,9 +98,17 @@ check "lanes shows the occupancy" '"$CFO" lanes | grep cloud | grep -q "2/2 busy
 check "three agents finish in parallel" '"$CFO" wait p1 p2 p3 --poll 1 | grep -c "exit 0" | grep -q 3'
 unset FAKE_SLEEP
 check "the api lane passed its model and the secret" '"$CFO" fetch p2 | grep -q "model=google/test-model key=present"'
+check "the agent knows its project folder (codex --add-dir)" '"$CFO" fetch p2 | grep -q "proj=/.*/home/codefo/projects/demo\$"'
 check "each task had its own worktree" '[ -d "$HOME/codefo/projects/demo/tasks/p2" ] && [ -d "$HOME/codefo/projects/demo/tasks/p3" ]'
 check "slots free again after the run" '"$CFO" lanes | grep cloud | grep -q "0/2 busy"'
 check "stop ends a running task" 'FAKE_SLEEP=30 "$CFO" run p5 >/dev/null && "$CFO" stop p5 | grep -q stopped && "$CFO" lanes | grep local | grep -q "0/1"'
+# A sandboxed agent (codex) cannot write .git: with COMMIT=cfo, CodeFO commits and pushes what it leaves.
+printf '#!/bin/sh\necho edited > "sandboxed-$CFO_TASK.txt"\necho "# report $CFO_TASK" > "$CFO_REPORT"\n' > "$HOME/bin/edit-only"; chmod +x "$HOME/bin/edit-only"
+"$CFO" lane add sbx --cmd "$HOME/bin/edit-only" >/dev/null; echo COMMIT=cfo >> "$CODEFO_CONFIG_DIR/lanes/sbx.conf"
+sed -i.bak "s/^LANES=.*/LANES='local cloud sbx'/" .codefo/config && rm .codefo/config.bak
+cp .codefo/tasks/TEMPLATE.md .codefo/tasks/p6.md; git add -A; git commit -qm "sandbox lane"
+"$CFO" run p6 --lane sbx >/dev/null; "$CFO" wait p6 --poll 1 >/dev/null
+check "CodeFO commits a sandboxed agent's changes" '"$CFO" fetch p6 >/dev/null && git show codefo/agent/p6 --stat | grep -q "sandboxed-p6.txt"'
 check "doctor passes locally" '"$CFO" doctor | grep -q "ssh: ok"'
 
 # Several servers, setups, distributed farm, per-GPU instances: their own suite, run from here too.

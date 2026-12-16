@@ -2,7 +2,7 @@
 
 Add a dated line for each finding that changes how tasks are written or how the server is set up.
 
-## Dominion (first project, 2026-12-15/16)
+## First project: a C++17 game (2026-12-15/16)
 
 Setup: RTX 4090, llama.cpp, Qwen3.8-27B `UD-Q4_K_XL`, about 50 tokens/s, Kilo CLI. The project is a C++17 game
 with a pure simulation library and doctest tests.
@@ -13,6 +13,11 @@ with a pure simulation library and doctest tests.
 | 12-16 | `hero-levels`, run 1 | Failed. The model wrote all the code inside its reasoning and hit the 16k output limit. **Fixes:** a 32k output limit, and a prompt line: "never write code in your reasoning; write it with the edit tools". |
 | 12-16 | `hero-levels`, run 2 | Passed the gate. Review: small fixes. The model also fixed a link flag the server needed (`-pthread`). |
 | 12-16 | `hero-tomes` | Passed on the first run in about 35 minutes; about 130 lines of code plus 150 of tests. Review: one line of indentation and a merge conflict in a log file. |
+
+| 12-16 | eight tasks in a row | All passed the gate on the first run: 77–331 lines, 7–43 min, 18 min on average (`cfo ledger`). Specs of 38–92 lines with a read budget ("start writing after at most 10 reads"). |
+| 12-16 | speculative decoding | `--spec-type draft-mtp,ngram-mod`: 49.6 → 135–153 tokens/s (`cfo server bench`); answers identical but for near ties (braces or not). The next task, 77 lines, took 7 minutes. |
+| 12-16 | Gemini free tier | 20 requests a day per model; a task needs 50–100. An API lane needs a paid key. |
+| 12-16 | Codex as crew | Its `workspace-write` sandbox keeps `.git` read-only even in an added folder: the agent fixed and gated but could not commit. **Fix:** `COMMIT=cfo`, CodeFO commits and pushes when it ends. |
 
 **Time vs. tokens.** For a 300-line task the model needs about 35 minutes. The coordinator adds about 15 minutes for the
 spec and 10–15 for the review and integration. Writing the same code directly would take the coordinator an

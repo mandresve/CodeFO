@@ -2,15 +2,15 @@
   <img src="docs/media/banner.svg" alt="CodeFO — Code First Officer" width="820">
 </p>
 
-<h3 align="center">Your AI captain plans. A local model writes the code. Idle CPUs run the tests.</h3>
+<h3 align="center">Your AI captain plans. A crew of agents writes the code. Idle CPUs run the tests.</h3>
 
 <p align="center">
   <img src="https://img.shields.io/badge/POSIX-sh-1f6feb?style=flat-square" alt="POSIX sh">
   <img src="https://img.shields.io/badge/macOS%20%C2%B7%20Linux-supported-2ea043?style=flat-square" alt="macOS and Linux">
-  <img src="https://img.shields.io/badge/local%20LLM-llama.cpp%20%C2%B7%20any%20OpenAI%20API-b06bff?style=flat-square" alt="Local LLM">
-  <img src="https://img.shields.io/badge/Claude%20Code-skill%20included-f0a020?style=flat-square" alt="Claude Code skill">
-  <img src="https://img.shields.io/badge/tests-16%20passing-2ea043?style=flat-square" alt="Tests">
-  <img src="https://img.shields.io/badge/version-0.1.0-555?style=flat-square" alt="Version">
+  <img src="https://img.shields.io/badge/local%20LLM-llama.cpp%20%C2%B7%20Ollama%20%C2%B7%20LM%20Studio-b06bff?style=flat-square" alt="Local LLM">
+  <img src="https://img.shields.io/badge/crew-Kilo%20%C2%B7%20Codex%20%C2%B7%20Claude%20Code-f0a020?style=flat-square" alt="Crew agents">
+  <img src="https://img.shields.io/badge/tests-97%20passing-2ea043?style=flat-square" alt="Tests">
+  <img src="https://img.shields.io/badge/version-0.4.0-555?style=flat-square" alt="Version">
 </p>
 
 <p align="center">
@@ -24,12 +24,14 @@
 
 ---
 
-**CodeFO** (*Code First Officer*) turns a spare GPU box into a second pair of hands for your AI coding agent.
+**CodeFO** (*Code First Officer*) turns a spare GPU box, or the machine you already work on, into a crew for your
+AI coding agent.
 
 The agent on your machine (Claude Code, Codex, or you) is the **captain**. It designs, writes precise task specs,
-reviews and merges. CodeFO hands each task to a **local model on your server**, which writes the code and the
-tests on its own branch. The work must pass a gate before the captain sees it. Meanwhile the server's **idle
-CPUs** run your builds, test suites and sweeps of hundreds of seeds.
+reviews and merges. CodeFO hands each task to a **crew member** in a *lane*: a local model on your server, Codex or
+Claude Code on your own machine, or a model you serve locally with Ollama or LM Studio. Each writes the code and
+the tests on its own branch, and the work must pass a gate before the captain sees it. Meanwhile the server's
+**idle CPUs** run your builds, test suites and sweeps of hundreds of seeds.
 
 > **Why?** Frontier-model tokens are your scarcest resource. Typing boilerplate, wiring data, adding tests and
 > waiting for builds don't need them. Spend them on judgement, and let your own hardware do the rest.
@@ -39,8 +41,8 @@ CPUs** run your builds, test suites and sweeps of hundreds of seeds.
 <td width="33%" valign="top">
 
 ### 🧠 Delegate code
-`cfo run <task>` sends a written spec to a local model, such as Qwen 27B on an RTX 4090. It codes on
-`agent/<task>`, runs the tests, passes the gate, pushes the branch and writes a report.
+`cfo run <task>` sends a written spec to the first free lane: Qwen 27B on an RTX 4090, Codex on your laptop, an
+API model. It codes on `agent/<task>`, passes the gate, pushes the branch and writes a report.
 
 </td>
 <td width="33%" valign="top">
@@ -104,20 +106,53 @@ cfo merge add-search                         # review, run your full checks, com
 
 ## 📊 Measured, not promised
 
-The first project to use it was [Dominion](https://github.com/mandresve), a native-3D strategy game in C++17. The
-setup was an RTX 4090, Qwen3.8-27B Q4 at about 50 tokens/s with a 128k context, and 32 CPUs.
+CodeFO was built and measured while developing a **native-3D strategy game in C++17**: a pure, deterministic
+simulation library with unit tests, a game client, data files in two languages, and an ARM64 build for handhelds.
+The crew wrote simulation rules, data loaders, save formats and their tests; the captain kept design, UI and art.
+Setup: an RTX 4090 with Qwen3.8-27B Q4_K_XL (128k context) through Kilo CLI, and 32 CPUs.
 
 | What | Result |
 |---|---|
-| A 300-line feature (code + tests) | **~35 min** by the local model, first try, gate passed. Review: one indentation fix |
-| Captain's time per task | ~15 min to specify and ~10–15 min to review, while doing other work in parallel |
-| Native test build, parallel + incremental | **133 s → 53 s** cold, ~30 s warm, on 8 cores (faster on 32) |
-| Farm sweep | 64 parallel jobs in 2 s |
+| Eight tasks in a row (2026-12-16) | **8 of 8 passed the gate on the first run**: 77–331 lines each (code + tests), 5–20 files, **7–43 min, 18 min on average** |
+| Model speed | **~50 → 135–153 tokens/s** with speculative decoding (the model's own MTP head + n-grams); the same answers but for near ties |
+| Captain's time per task | ~10–15 min to specify and ~10 min to review, while doing other work in parallel |
+| Test build, parallel + incremental | **133 s → 53 s** cold, ~30 s warm, on 8 cores (faster on 32) |
+| Farm sweep | 144 simulated 30-day games (48 seeds × 3 player profiles) in **10 s** on 30 cores |
+| Codex as crew on the captain's machine | End to end in its sandbox: fixed, gated, committed by CodeFO, fetched |
 | Quality | Unchanged: every branch is reviewed and fully tested before it merges |
 
 The honest trade-off: delegation is **slower in wall time** than a frontier model writing the code itself, and **far
-cheaper in frontier tokens**. It wins when the captain keeps working while the officer codes. The lessons behind
+cheaper in frontier tokens**. It wins when the captain keeps working while the crew codes. The lessons behind
 these numbers are in [docs/LESSONS.md](docs/LESSONS.md).
+
+## 👥 Lanes: who is in the crew
+
+A **lane** is one kind of crew member: an agent CLI, a model and how many tasks it takes at once. A project lists
+the lanes it accepts, in order (`LANES` in `.codefo/config`); `cfo run` takes the first free slot.
+
+```sh
+# The server's model (default lane): Kilo CLI + llama.cpp, one slot per GPU
+cfo lane add local --model llama/qwen3.8-27b --servers default
+
+# Codex on this same machine, next to the captain: its cloud model, in its workspace-write sandbox
+cfo server add mac local --roles agent            # "local" = this machine; agents only, no farm jobs
+cfo lane add codex --agent codex --slots 2 --servers mac
+
+# A model served on this machine by Ollama or LM Studio, driven by Codex
+cfo server add mac local --roles agent --managed no --port 11434
+cfo lane add qwen-mac --agent codex --oss ollama --model qwen3-coder:30b --servers mac
+
+# Claude Code as crew (print mode), e.g. a smaller model for light tasks
+cfo lane add haiku --agent claude --model haiku --servers mac
+```
+
+- **Local lanes** (the server's model, `--oss`) have slots on every server they may use; a model CodeFO does not
+  start takes tasks only while it answers. **API lanes** (Codex or Claude Code with a cloud model, Gemini…) share
+  one pool of slots, and **send the project's code to that provider**: list them in `LANES` only where that is fine.
+- **Sandboxes.** Codex runs in its `workspace-write` sandbox with the project folder writable. It keeps `.git`
+  read-only, so CodeFO commits and pushes the work when the agent ends (`COMMIT=cfo` in the lane). Claude Code runs
+  with edits accepted and shell allowed, without a sandbox.
+- `--servers` pins a lane: keep the server's model off your laptop, and Codex where it is logged in.
 
 ## 🧰 Commands
 
@@ -140,6 +175,8 @@ these numbers are in [docs/LESSONS.md](docs/LESSONS.md).
 | | `cfo fetch <task>` · `cfo merge <task>` · `cfo stop` | Bring the branch and report, stage the merge, stop the agent |
 | **CPUs** | `cfo farm [--ref R] [--on alias] -- <cmd>` | One command on all cores of the least loaded server, in a fresh checkout |
 | | `cfo farm --sweep N [-j J] -- <cmd {i}>` | N runs split over every server's CPUs; failures counted; `cfo farm-get <id>` copies the logs |
+| **Lanes** | `cfo lanes` · `cfo lane add <name> [--agent kilo\|codex\|claude] [--oss ollama\|lmstudio] …` | The crew: occupancy per lane; add or remove one |
+| | `cfo secret NAME` | Store an API key on the servers only (stdin, mode 600) |
 | **History** | `cfo ledger` | Every task with its duration and size |
 
 ## 🔌 Works with your setup
@@ -149,10 +186,11 @@ The reference setup is what CodeFO is polished on first. Every part of it can be
 | Part | Reference | Also works |
 |---|---|---|
 | Captain | Claude Code (skill included) | Codex, any agent that runs shell commands, or you |
+| Crew | Kilo CLI + the server's model | Codex CLI or Claude Code on the captain's machine; Ollama or LM Studio models; API models (`cfo lane add`) |
 | Server OS | Rocky Linux 8 | Any Linux with git, ssh and a POSIX shell; `HOST=local` for a single machine |
-| Model server | llama.cpp, managed by CodeFO | Ollama, vLLM, LM Studio or any OpenAI-compatible server (`LLM_MANAGED=no`) |
-| Model | Qwen3.8-27B Q4_K_XL, 128k context | Any coding model that fits your GPU (see the [manual](docs/MANUAL.md#choosing-a-model)) |
-| Agent CLI | Kilo CLI | Any CLI that runs unattended from one prompt (`AGENT_CMD`) |
+| Model server | llama.cpp with speculative decoding, managed by CodeFO | Ollama, vLLM, LM Studio or any OpenAI-compatible server (`--managed no`) |
+| Model | Qwen3.8-27B Q4_K_XL, 128k context, ~150 tokens/s | Any coding model that fits your GPU (see the [manual](docs/MANUAL.md#choosing-a-model)) |
+| Agent CLI | Kilo CLI | Codex, Claude Code (presets), or any CLI that runs unattended from one prompt (`--cmd`) |
 | Tests | Your project's commands | Anything a shell can run; the gate contract is one line: `GATE: PASS` |
 
 ## 📚 Documentation
@@ -163,7 +201,7 @@ The reference setup is what CodeFO is polished on first. Every part of it can be
 | [CLAUDE.md](CLAUDE.md) | **AI agents start here**: the captain's loop, what to delegate, the rules |
 | [docs/TASKS.md](docs/TASKS.md) | Writing specs a local model can finish, and the anti-patterns we hit |
 | [docs/WORKFLOW.md](docs/WORKFLOW.md) | Roles, the server layout, a task's life, the gate |
-| [docs/SERVERS.md](docs/SERVERS.md) | Several servers at once, per-GPU model instances, per-project setups |
+| [docs/SERVERS.md](docs/SERVERS.md) | Several servers at once, per-GPU model instances, lanes and the crew on your own machine |
 | [docs/FARM.md](docs/FARM.md) | Putting idle CPUs to work: parallel builds, sweeps, fuzzing, benchmarks |
 | [docs/SERVER.md](docs/SERVER.md) | The server reference: toolchain, model, agent CLI |
 | [docs/LESSONS.md](docs/LESSONS.md) | Dated findings and measurements |
@@ -177,8 +215,8 @@ The reference setup is what CodeFO is polished on first. Every part of it can be
 | `templates/` | Per-project config, gate, `AGENTS.md`, task template and the agent's prompt |
 | `server/` | llama.cpp scripts (`llm/`), the Kilo config example, Rocky 8 setup |
 | `docs/` | Manual, guides, lessons, media |
-| `tests/test_cfo.sh` | End-to-end test: a throwaway "server" and a fake agent run the full loop |
-| `tests/test_multi.sh` | Several fake servers: setups, scheduling, queue, distributed farm, per-GPU instances |
+| `tests/test_cfo.sh` | End-to-end test: a throwaway "server" and a fake agent run the full loop, lanes and presets (41 checks) |
+| `tests/test_multi.sh` | Several fake servers: setups, scheduling, queue, distributed farm, per-GPU instances, unmanaged models (56 checks) |
 
 ## 🛣️ Roadmap
 
@@ -187,6 +225,8 @@ The reference setup is what CodeFO is polished on first. Every part of it can be
 - [x] Claude Code skill
 - [x] A queue: several specs run as slots free up, unattended
 - [x] Several GPUs and servers: one agent per slot, farm sweeps over every server
+- [x] Lanes: API models, and a crew on the captain's machine (Codex, Claude Code, Ollama, LM Studio)
+- [x] Speculative decoding for the managed model, with `cfo server bench`
 - [ ] Optional farm backends (GNU parallel, Slurm)
 - [ ] Ledger reports: time and size per task, success rate per model
 - [ ] Ready-made gates for common stacks (Make, CMake, npm, cargo, pytest)

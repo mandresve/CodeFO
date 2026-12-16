@@ -88,4 +88,22 @@ project through the git remote `codefo-<alias>` (`codefo` for `default`).
 - A **local** lane, the server's own model, has slots on every agent server.
 - An **api** lane's `SLOTS` are one pool across all servers, because they stand for the provider's rate limit.
   `cfo lane add … --servers 'lab1'` restricts a lane to some servers.
+- A lane's agent: `--agent kilo` (default), `codex` or `claude` write the command for you (`--cmd` for any other
+  CLI). Codex and Claude Code use their provider's cloud model, so they are api lanes; `--agent codex --oss
+  ollama|lmstudio` drives a model served on that machine instead, a local lane.
+
+### The crew on the captain's machine
+
+The machine you work on can be a server too: `cfo server add mac local --roles agent` (no SSH; tasks run under
+`~/codefo/` there; `--roles agent` keeps farm jobs on the real servers). Then pin lanes to it:
+- **Codex:** `cfo lane add codex --agent codex --slots 2 --servers mac`. It works in its `workspace-write` sandbox
+  with the project folder (`$CFO_PROJECT_DIR`) writable. The sandbox keeps `.git` read-only, so the lane has
+  `COMMIT=cfo`: CodeFO commits and pushes the agent's changes when it ends, and the prompt tells it so.
+- **A local model** (Ollama on 11434, LM Studio on 1234): `cfo server add mac local --roles agent --managed no
+  --port 11434`, then `cfo lane add qwen-mac --agent codex --oss ollama --model <model> --servers mac`. A model
+  CodeFO does not start takes tasks only while it answers. With llama.cpp's scripts installed in `~/codefo/llm`
+  (`cfo server install --on mac`), `--managed yes` lets CodeFO start it like on a server.
+- **Claude Code:** `cfo lane add haiku --agent claude --model haiku --servers mac` (print mode, edits accepted,
+  shell allowed; no sandbox).
+- Pin the server's own model with `--servers default`, so a task for it never lands on the laptop.
 - `cfo secret NAME` stores a key on every server of the setup (or `--on <alias>`).

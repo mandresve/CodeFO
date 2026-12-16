@@ -22,7 +22,7 @@ it; `cfo farm-get <id>` collects them all. A single command runs on the least lo
 ## Good uses
 
 1. **Parallel builds and tests.** Make the project's test build parallel and incremental first, so that each source
-   compiles on its own. Dominion went from 133 s to 53 s on 8 cores this way. The agent benefits too: it
+   compiles on its own. The first project, a C++17 game, went from 133 s to 53 s on 8 cores this way. The agent benefits too: it
    runs the tests many times per task.
 2. **Property and determinism sweeps.** Run the same check over hundreds of seeds, for example:
    - replay equals live play;

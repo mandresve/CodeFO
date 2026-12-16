@@ -29,6 +29,20 @@ LLM_HEALTH='/v1/models'      # path that answers when the model is up (llama.cpp
 # CFO_REPORT, CFO_GATE, CFO_LLM_URL (its model instance) and WORK set. ${CFO_MODEL:+...} passes the model only when
 # the lane names one.
 AGENT_CMD='~/.kilo/bin/kilo run --auto --title "$CFO_TITLE" ${CFO_MODEL:+-m "$CFO_MODEL"} "$CFO_PROMPT"'
+# Agent presets for a lane (cfo lane add --agent NAME); they see the same environment as AGENT_CMD, plus
+# CFO_PROJECT_DIR (the project's folder on that server: its clone, origin, worktrees and work files).
+# - kilo: the default; the model comes from the lane (kilo.jsonc providers: a server's llama.cpp, an API).
+# - codex: Codex CLI in its workspace-write sandbox, the project folder writable; a cloud model, or with --oss a
+#   model served on that machine by Ollama or LM Studio.
+# - claude: Claude Code in print mode; edits accepted, shell allowed (no sandbox: give it a trusted machine).
+preset_cmd() {   # preset_cmd NAME [oss-provider]
+  case "$1" in
+    kilo) printf '%s' '~/.kilo/bin/kilo run --auto --title "$CFO_TITLE" ${CFO_MODEL:+-m "$CFO_MODEL"} "$CFO_PROMPT"' ;;
+    codex) printf '%s' "codex exec --sandbox workspace-write --add-dir \"\$CFO_PROJECT_DIR\" --skip-git-repo-check --ephemeral${2:+ --oss --local-provider $2}"' ${CFO_MODEL:+-m "$CFO_MODEL"} "$CFO_PROMPT"' ;;
+    claude) printf '%s' 'claude -p "$CFO_PROMPT" --permission-mode acceptEdits --allowedTools "Bash,Read,Edit,Write,Glob,Grep" ${CFO_MODEL:+--model "$CFO_MODEL"} --add-dir "$CFO_PROJECT_DIR"' ;;
+    *) return 1 ;;
+  esac
+}
 # Who the agent's commits are by (author and committer), whatever git config the server or the agent CLI has.
 AGENT_NAME='CodeFO'
 AGENT_EMAIL='codefo@noreply.invalid'
@@ -389,14 +403,17 @@ cmd_use() {   # cfo use [NAME] — list the setups, or make NAME the project's a
 lane_names() { if ls "$LANE_DIR"/*.conf >/dev/null 2>&1; then for f in "$LANE_DIR"/*.conf; do basename "$f" .conf; done; else echo local; fi; }
 load_lane() {   # sets L_MODEL L_SLOTS L_KIND L_LANECMD L_SERVERS for lane $1
   valid_id name "$1"
-  MODEL=""; SLOTS=1; KIND=local; LANE_CMD=""; LANE_SERVERS=""
+  MODEL=""; SLOTS=1; KIND=local; LANE_CMD=""; LANE_SERVERS=""; AGENT=""; COMMIT=agent
   if [ -f "$LANE_DIR/$1.conf" ]; then . "$LANE_DIR/$1.conf"
   elif [ "$1" != local ]; then die "no lane '$1' (cfo lanes; cfo lane add)"; fi
-  L_MODEL=$MODEL; L_SLOTS=$SLOTS; L_KIND=$KIND; L_LANECMD=$LANE_CMD; L_SERVERS=$LANE_SERVERS
+  L_MODEL=$MODEL; L_SLOTS=$SLOTS; L_KIND=$KIND; L_LANECMD=$LANE_CMD; L_SERVERS=$LANE_SERVERS; L_AGENT=${AGENT:-kilo}; L_COMMIT=$COMMIT
 }
 lane_fits() {   # lane_fits — may the loaded lane run on the current server? prints its capacity there
   [ -z "$L_SERVERS" ] || inlist "$S_ALIAS" "$L_SERVERS" || return 1
-  if [ "$L_KIND" = local ]; then has_role agent || return 1; local_cap
+  if [ "$L_KIND" = local ]; then has_role agent || return 1
+    # A model CodeFO does not start (Ollama, LM Studio, your own server) takes tasks only while it answers.
+    [ "$LLM_MANAGED" = yes ] || [ "$(fact "$S_ALIAS" model)" -gt 0 ] 2>/dev/null || return 1
+    local_cap
   else { [ -z "$S_ROLES" ] || has_role agent; } || return 1; echo "$L_SLOTS"; fi
 }
 cmd_lanes() {
@@ -409,25 +426,46 @@ cmd_lanes() {
       busy=$((busy + $(busy_on "$s" "$l"))); [ "$L_KIND" = local ] && cap=$((cap + c))
     done
     [ "$L_KIND" = api ] && cap=$L_SLOTS
-    printf '%-12s %-6s %s/%s busy  %s\n' "$l" "$L_KIND" "$busy" "$cap" "${L_MODEL:-(agent CLI default)}"
+    printf '%-12s %-6s %-6s %s/%s busy  %s\n' "$l" "$L_KIND" "$L_AGENT" "$busy" "$cap" "${L_MODEL:-(agent CLI default)}"
   done
 }
-cmd_lane() {   # cfo lane add NAME --model provider/model [--slots N] [--api] [--servers 'a b'] [--cmd CMD] | cfo lane rm NAME
+LANE_USAGE="cfo lane add NAME [--agent kilo|codex|claude] [--model M] [--oss ollama|lmstudio] [--slots N] [--api|--local] [--servers 'a b'] [--cmd CMD] | cfo lane rm NAME"
+cmd_lane() {   # see LANE_USAGE
   case "${1:-}" in
     add)
-      name=${2:?usage: cfo lane add NAME --model provider/model [--slots N] [--api]}; shift 2
-      model=""; slots=1; kind=local; cmd=""; servers=""
+      name=${2:?usage: $LANE_USAGE}; shift 2
+      model=""; slots=1; kind=""; cmd=""; servers=""; agent=""; oss=""
       while [ $# -gt 0 ]; do case "$1" in --model) model=$2; shift 2 ;; --slots) slots=$2; shift 2 ;; --api) kind=api; shift ;;
+        --local) kind=local; shift ;; --agent) agent=$2; shift 2 ;; --oss) oss=$2; shift 2 ;;
         --cmd) cmd=$2; shift 2 ;; --servers) servers=$2; shift 2 ;; *) die "unknown option $1" ;; esac; done
       valid_id name "$name"; valid_id int "$slots"; for s in $servers; do valid_id name "$s"; done
+      case "$model" in *[!A-Za-z0-9._:/@-]*) die "invalid model '$model'" ;; esac
+      if [ -n "$oss" ]; then
+        [ "$agent" = codex ] || die "--oss needs --agent codex"
+        case "$oss" in ollama|lmstudio) ;; *) die "--oss is ollama or lmstudio" ;; esac
+        [ "$kind" != api ] || die "--oss runs a model on the machine itself: not an api lane"; kind=local
+      fi
+      if [ -n "$agent" ]; then
+        [ -z "$cmd" ] || die "give --agent or --cmd, not both"
+        cmd=$(preset_cmd "$agent" "$oss") || die "unknown agent '$agent' (kilo, codex, claude)"
+        # codex and claude use their provider's cloud model unless --oss: the code goes to that provider.
+        [ -n "$kind" ] || { [ "$agent" = kilo ] && kind=local || kind=api; }
+      fi
+      kind=${kind:-local}
       mkdir -p "$LANE_DIR"
       { printf '# CodeFO lane (cfo lane add). No keys here: they live on the servers (cfo secret).\n'
         printf 'MODEL=%s\nSLOTS=%s\nKIND=%s\n' "$(q "$model")" "$slots" "$kind"
         [ -n "$servers" ] && printf 'LANE_SERVERS=%s\n' "$(q "$servers")"
+        [ -n "$agent" ] && printf 'AGENT=%s\n' "$agent"
+        # Codex's sandbox keeps .git read-only even in a writable folder: CodeFO commits and pushes after it ends.
+        [ "$agent" = codex ] && printf 'COMMIT=cfo\n'
         [ -n "$cmd" ] && printf 'LANE_CMD=%s\n' "$(q "$cmd")"; } > "$LANE_DIR/$name.conf"
-      say "lane $name: $model, $slots slot(s), $kind${servers:+, on $servers}" ;;
+      say "lane $name: ${agent:-kilo} ${model:-(its default model)}, $slots slot(s), $kind${servers:+, on $servers}"
+      [ "$kind" = api ] && say "  an api lane sends the project's code to the model's provider: list it in LANES only where that is accepted"
+      [ -z "$servers" ] && [ "$kind" = local ] && [ -n "$(server_names | sed -n 2p)" ] && say "  no --servers: it may run on any agent server of the setup"
+      true ;;
     rm) valid_id name "${2:-}"; rm -f "$LANE_DIR/$2.conf" && say "lane $2 removed" ;;
-    *) die "usage: cfo lane add NAME --model provider/model [--slots N] [--api] [--servers 'a b'] [--cmd CMD] | cfo lane rm NAME" ;;
+    *) die "usage: $LANE_USAGE" ;;
   esac
 }
 
@@ -483,15 +521,17 @@ run_task() {
   done
   if ! pick "$lane" "$on"; then unlock; return 2; fi
   use_server "$P_SERVER"; load_lane "$P_LANE"; L_CMD=${L_LANECMD:-$AGENT_CMD}
-  if [ "$L_KIND" = local ] && [ "$LLM_MANAGED" = yes ] && [ "$HOST" != local ] && [ "$(fact "$P_SERVER" model)" != "$S_INSTANCES" ]; then
+  if [ "$L_KIND" = local ] && [ "$LLM_MANAGED" = yes ] && [ "$(fact "$P_SERVER" model)" != "$S_INSTANCES" ] &&
+     { [ "$HOST" != local ] || [ -x "$HOME/$REMOTE_ROOT/llm/start.sh" ]; }; then
     rsh "$REMOTE_ROOT/llm/start.sh" >/dev/null 2>&1 || { unlock; die "the model failed to start on $P_SERVER (cfo server status --on $P_SERVER)"; }
   fi
   sync_server >/dev/null || { unlock; die "sync with $P_SERVER failed"; }
   rcp "$file" "$PDIR/work/task-$task.md" || { unlock; die "cannot copy the task file to $P_SERVER"; }
   prompt=$(sed -e "s/@TASK@/$task/g" -e "s|@CONTEXT@|$CONTEXT_FILES|g" "$CFO_HOME/templates/agent_prompt.txt" | tr '\n' ' ')
-  rsh_in "cd $PDIR && TASK=$(q "$task") PROJECT=$(q "$NAME") LANE=$(q "$P_LANE") ALIAS=$(q "$P_SERVER") LLM_PORT=$LLM_PORT INSTANCES=$S_INSTANCES RUNNING=\$HOME/$REMOTE_ROOT/running SECRETS=\$HOME/$REMOTE_ROOT/secrets.env CFO_MAIN=$(q "$MAIN") CFO_SETUP=$(q "$SETUP") CFO_GATE=$(q "$GATE") CFO_PROMPT=$(q "$prompt") CFO_MODEL=$(q "$L_MODEL") CFO_AGENT_CMD=$(q "$L_CMD") GIT_AUTHOR_NAME=$(q "$AGENT_NAME") GIT_AUTHOR_EMAIL=$(q "$AGENT_EMAIL") GIT_COMMITTER_NAME=$(q "$AGENT_NAME") GIT_COMMITTER_EMAIL=$(q "$AGENT_EMAIL") sh -s" <<'EOF' || { unlock; die "the agent did not start on $P_SERVER"; }
+  [ "$L_COMMIT" = cfo ] && prompt="$prompt Your sandbox cannot write .git: do not commit or push; CodeFO commits and pushes your changes when you end. Still run the gate and write the report."
+  rsh_in "cd $PDIR && TASK=$(q "$task") PROJECT=$(q "$NAME") LANE=$(q "$P_LANE") ALIAS=$(q "$P_SERVER") LLM_PORT=$LLM_PORT INSTANCES=$S_INSTANCES RUNNING=\$HOME/$REMOTE_ROOT/running SECRETS=\$HOME/$REMOTE_ROOT/secrets.env CFO_MAIN=$(q "$MAIN") CFO_SETUP=$(q "$SETUP") CFO_GATE=$(q "$GATE") CFO_PROMPT=$(q "$prompt") CFO_MODEL=$(q "$L_MODEL") CFO_AGENT_CMD=$(q "$L_CMD") CFO_COMMIT=$(q "$L_COMMIT") GIT_AUTHOR_NAME=$(q "$AGENT_NAME") GIT_AUTHOR_EMAIL=$(q "$AGENT_EMAIL") GIT_COMMITTER_NAME=$(q "$AGENT_NAME") GIT_COMMITTER_EMAIL=$(q "$AGENT_EMAIL") sh -s" <<'EOF' || { unlock; die "the agent did not start on $P_SERVER"; }
 set -e
-work=$(cd work && pwd); mkdir -p tasks "$RUNNING"
+proj=$(pwd); work=$(cd work && pwd); mkdir -p tasks "$RUNNING"
 # One worktree per task, so agents on several lanes work side by side.
 git -C repo fetch -q origin
 git -C repo worktree remove --force "../tasks/$TASK" 2>/dev/null || rm -rf "tasks/$TASK"
@@ -505,10 +545,14 @@ port=$((LLM_PORT + k % INSTANCES))
 date +%s > "$work/agent-$TASK.start"; echo "$LANE" > "$work/agent-$TASK.lane"
 rm -f "$work/agent-$TASK.end" "$work/agent-report-$TASK.md"
 CFO_TITLE="agent-$TASK"; CFO_SLOT=$k; CFO_LLM_PORT=$port; CFO_LLM_URL="http://127.0.0.1:$port/v1"
-export GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL CFO_SLOT CFO_LLM_PORT CFO_LLM_URL
+CFO_PROJECT_DIR=$proj
+export GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL CFO_SLOT CFO_LLM_PORT CFO_LLM_URL CFO_PROJECT_DIR
 export CFO_TITLE CFO_PROMPT CFO_MODEL CFO_GATE WORK="$work" CFO_TASK="$TASK" CFO_TASK_FILE="$work/task-$TASK.md" CFO_REPORT="$work/agent-report-$TASK.md"
 reg="$RUNNING/${PROJECT}__$TASK"
-nohup sh -c "[ -f '$SECRETS' ] && . '$SECRETS'; $CFO_SETUP; $CFO_AGENT_CMD; echo \$? > '$work/agent-$TASK.end'; date +%s >> '$work/agent-$TASK.end'; rm -f '$reg'" \
+# COMMIT=cfo: the agent cannot write .git (a sandbox), so its changes are committed and pushed here when it ends.
+post=true
+[ "$CFO_COMMIT" = cfo ] && post="git add -A && { git diff --cached --quiet || git commit -qm 'agent: $TASK (committed by CodeFO)'; }; git push -q -u origin 'agent/$TASK'"
+nohup sh -c "[ -f '$SECRETS' ] && . '$SECRETS'; $CFO_SETUP; $CFO_AGENT_CMD; rc=\$?; $post; echo \$rc > '$work/agent-$TASK.end'; date +%s >> '$work/agent-$TASK.end'; rm -f '$reg'" \
   > "$work/agent-$TASK.log" 2>&1 &
 echo "$LANE $! $k" > "$reg"
 echo "agent started: $TASK on $ALIAS, lane $LANE, slot $k (server log: $work/agent-$TASK.log)"
@@ -738,7 +782,8 @@ Servers:  servers | server add ALIAS user@host|local [--gpus N] [--slots N] [--r
 Project:  init [name] | sync | gate | use [SETUP] | setups new NAME [--servers 'a b'] [--lanes L] [--farm 'a b']
 Agent:    run TASK [file] [--lane L] [--on A] | queue TASK... [--poll S] | status [TASK] | wait TASK... [--poll S]
           log TASK | fetch TASK | merge TASK | stop TASK
-Lanes:    lanes | lane add NAME --model provider/model [--slots N] [--api] [--servers 'a b'] [--cmd CMD] | lane rm NAME
+Lanes:    lanes | lane add NAME [--agent kilo|codex|claude] [--model M] [--oss ollama|lmstudio] [--slots N] [--api|--local]
+          [--servers 'a b'] [--cmd CMD] | lane rm NAME
           secret NAME [--on ALIAS]
 CPUs:     farm [--ref REF] [--on A] [--sweep N [-j J]] -- COMMAND | farm-get ID [dest]
 History:  ledger [n]

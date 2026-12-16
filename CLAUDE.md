@@ -42,6 +42,9 @@ its context small, review everything it produces and never let unreviewed code r
   writing code; a model that wrote code in its reasoning ran out of output. The prompt now forbids both.
 - **Review like a maintainer**, not a rubber stamp: run the tests, read the diff, check edge cases.
 - **Protect the main branch.** Only you merge and push. Agents never get GitHub credentials.
+- **Pick the crew.** Lanes (`cfo lanes`) can be the server's model, Codex or Claude Code on this machine, or a
+  model served here (docs/SERVERS.md). Give heavier specs to the stronger lane with `--lane`; api lanes send code
+  to their provider, so use them only in projects that accept it (`LANES`).
 - **Use the CPUs.** Builds and test suites belong on `cfo farm` when they are slow locally; parallelise the
   project's build (`JOBS` is exported) and turn property checks into sweeps (docs/FARM.md).
 - **Privacy.** Never put passwords, tokens or personal data in task files, configs, logs or commits.

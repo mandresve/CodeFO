@@ -126,13 +126,29 @@ check "a 2-GPU server takes two agents" '"$CFO" run g1 >/dev/null && "$CFO" run 
 unset FAKE_SLEEP
 check "each agent got its own model instance" '"$CFO" fetch g1 | grep -q "port=8080 slot=0" && "$CFO" fetch g2 | grep -q "port=8081 slot=1"'
 unset CFO_USE
+# A model CodeFO does not start (Ollama, LM Studio) takes tasks only while it answers.
+"$CFO" server add mac local --root codefo-mac --managed no --port 18499 --roles agent >/dev/null
+"$CFO" setups new crew --servers mac --lanes local >/dev/null
+CFO_USE=crew "$CFO" init demo >/dev/null
+check "an unmanaged model that does not answer gets no task" '! CFO_USE=crew "$CFO" run t1 >/dev/null 2>&1'
+if command -v python3 >/dev/null 2>&1; then
+  python3 -c 'import http.server
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(s): s.send_response(200); s.end_headers(); s.wfile.write(b"{}")
+    def log_message(s,*a): pass
+http.server.HTTPServer(("127.0.0.1",18499),H).serve_forever()' & fake=$!; sleep 1
+  check "an unmanaged model that answers takes the task" 'CFO_USE=crew "$CFO" run t1 | grep -q "on mac"'
+  CFO_USE=crew "$CFO" wait t1 --poll 1 >/dev/null; kill $fake
+fi
 for f in "$CFO_HOME"/server/llm/*.sh; do check "$(basename "$f") parses" 'sh -n "$f"'; done
 # The server scripts start one model instance per GPU in GPUS, on PORT, PORT+1, … (a fake llama-server answers /health).
 if command -v python3 >/dev/null 2>&1; then
   L="$T/llm"; mkdir -p "$L"; cp "$CFO_HOME"/server/llm/*.sh "$L/"
   cat > "$L/fake-llama-server" <<'EOF2'
 #!/bin/sh
+all="$*"
 while [ $# -gt 0 ]; do case "$1" in --port) port=$2; shift 2 ;; *) shift ;; esac; done
+echo "$all" >> "$(dirname "$0")/args"
 echo "${CUDA_VISIBLE_DEVICES:-none} $port" >> "$(dirname "$0")/instances"
 exec python3 -c 'import http.server,sys
 class H(http.server.BaseHTTPRequestHandler):
@@ -141,8 +157,9 @@ class H(http.server.BaseHTTPRequestHandler):
 http.server.HTTPServer(("127.0.0.1",int(sys.argv[1])),H).serve_forever()' "$port"
 EOF2
   chmod +x "$L/fake-llama-server"; touch "$L/model.gguf"
-  printf 'MODEL=%s\nALIAS=m\nHOST=127.0.0.1\nPORT=18480\nCTX=1024\nSLOTS=1\nSERVER_BIN=%s\nEXTRA=\nGPUS="0 1"\n' "$L/model.gguf" "$L/fake-llama-server" > "$L/llm.conf"
+  printf 'MODEL=%s\nALIAS=m\nHOST=127.0.0.1\nPORT=18480\nCTX=1024\nSLOTS=1\nSERVER_BIN=%s\nEXTRA=\nSPEC="--spec-type ngram-mod"\nGPUS="0 1"\n' "$L/model.gguf" "$L/fake-llama-server" > "$L/llm.conf"
   check "start.sh starts one instance per GPU" '"$L/start.sh" >/dev/null && grep -qx "0 18480" "$L/instances" && grep -qx "1 18481" "$L/instances"'
+  check "start.sh passes SPEC to llama-server" 'grep -q -- "--spec-type ngram-mod" "$L/args"'
   check "start.sh leaves running instances alone" '"$L/start.sh" | grep -c already | grep -qx 2'
   check "status.sh reports every instance" '[ "$("$L/status.sh" | grep -c "running on")" -eq 2 ]'
   check "stop.sh stops every instance" '"$L/stop.sh" >/dev/null; sleep 1; ! curl -sf http://127.0.0.1:18480/health >/dev/null && ! curl -sf http://127.0.0.1:18481/health >/dev/null'
