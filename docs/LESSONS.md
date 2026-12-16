@@ -1,0 +1,35 @@
+# Lessons and measurements
+
+Add a dated line for each finding that changes how tasks are written or how the server is set up.
+
+## Dominion (first project, 2026-12-15/16)
+
+Setup: RTX 4090, llama.cpp, Qwen3.8-27B `UD-Q4_K_XL`, about 50 tokens/s, Kilo CLI. The project is a C++17 game
+with a pure simulation library and doctest tests.
+
+| Date | Task | Result |
+|---|---|---|
+| 12-15 | `storage-warn` | Failed. With a 64k context the model explored freely, made about 50 reads and ran out of context before writing code. **Fixes:** a 128k context, one slot (`-np 1`), and a q8_0 KV cache (~21.5 of 24 GB); tasks now name exact files and line ranges. |
+| 12-16 | `hero-levels`, run 1 | Failed. The model wrote all the code inside its reasoning and hit the 16k output limit. **Fixes:** a 32k output limit, and a prompt line: "never write code in your reasoning; write it with the edit tools". |
+| 12-16 | `hero-levels`, run 2 | Passed the gate. Review: small fixes. The model also fixed a link flag the server needed (`-pthread`). |
+| 12-16 | `hero-tomes` | Passed on the first run in about 35 minutes; about 130 lines of code plus 150 of tests. Review: one line of indentation and a merge conflict in a log file. |
+
+**Time vs. tokens.** For a 300-line task the model needs about 35 minutes. The coordinator adds about 15 minutes for the
+spec and 10–15 for the review and integration. Writing the same code directly would take the coordinator an
+estimated 10–20 minutes plus its test cycle. Delegation is slower in wall time but far cheaper in coordinator
+tokens. It wins when the coordinator does other work in parallel.
+
+**CPUs.** The project's native tests compiled in one compiler call, on one core. Compiling each file to its own
+object in parallel, and recompiling only what changed (using the `.d` dependency files), took the build from 133 s
+to 53 s cold and about 30 s warm on an 8-core Mac. The 32-core server gains more. Since the agent runs the
+tests many times per task, a faster test loop shortens every task.
+
+**What the model does well:**
+- data plus simulation rules plus tests, when they copy an existing pattern;
+- UI rows that copy a neighbour;
+- localisation, when the texts are given.
+
+**What it does poorly:**
+- open-ended exploration;
+- choosing values;
+- anything needing taste.

@@ -1,0 +1,69 @@
+#!/bin/sh
+# End-to-end test of cfo with HOST=local: a throwaway HOME plays the server, a fake agent plays the model.
+# Covers init, sync, run, wait, status, fetch (report + protected paths), merge, farm (single and sweep), ledger.
+#   sh tests/test_cfo.sh
+set -u
+CFO_HOME=$(cd "$(dirname "$0")/.." && pwd)
+CFO="$CFO_HOME/bin/cfo"
+T=$(mktemp -d "${TMPDIR:-/tmp}/cfo-test.XXXXXX")
+trap 'rm -rf "$T"' EXIT
+export HOME="$T/home" CODEFO_CONFIG_DIR="$T/home/.config/codefo" GIT_CONFIG_NOSYSTEM=1
+mkdir -p "$HOME"
+git config --global user.name tester; git config --global user.email tester@example.invalid
+git config --global init.defaultBranch main
+pass=0; fail=0
+check() { if eval "$2"; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: $1"; fi; }
+
+# A fake agent: writes a test-passing change, commits, runs the gate, pushes, writes the report.
+mkdir -p "$HOME/bin"
+cat > "$HOME/bin/fake-agent" <<'EOF'
+#!/bin/sh
+grep -q "Do task" <<P || exit 3
+$CFO_PROMPT
+P
+[ -f "$CFO_TASK_FILE" ] || exit 4
+echo "value=42" > feature.txt
+[ "$CFO_TASK" = bad ] && echo x >> AGENTS.md
+git add -A && git commit -qm "Add feature" -m "Agent: fake"
+sh -c "$CFO_GATE" > "$WORK/gate.out" 2>&1
+git push -q -u origin "agent/$CFO_TASK"
+{ echo "# report $CFO_TASK"; tail -n 1 "$WORK/gate.out"; } > "$CFO_REPORT"
+EOF
+chmod +x "$HOME/bin/fake-agent"
+"$CFO" setup local >/dev/null
+printf 'AGENT_CMD=%s\n' "'$HOME/bin/fake-agent'" >> "$CODEFO_CONFIG_DIR/config"
+
+# The project.
+P="$T/proj"; mkdir -p "$P"; cd "$P" || exit 1
+git init -q; echo "hello" > README.md; git add -A; git commit -qm init
+"$CFO" init demo >/dev/null
+sed -i.bak "s|^TEST=.*|TEST='grep -q value=42 feature.txt 2>/dev/null \|\| test ! -f feature.txt'|" .codefo/config && rm .codefo/config.bak
+cp .codefo/tasks/TEMPLATE.md .codefo/tasks/feat.md; cp .codefo/tasks/TEMPLATE.md .codefo/tasks/bad.md
+git add -A; git commit -qm "codefo"
+check "init made the bare repo" '[ -d "$HOME/codefo/projects/demo/origin.git" ]'
+check "sync clones on the server" '"$CFO" sync | grep -q "server:" && [ -d "$HOME/codefo/projects/demo/repo/.git" ]'
+
+check "run starts the agent" '"$CFO" run feat | grep -q "agent started"'
+check "wait returns when done" '"$CFO" wait feat 1 | grep -q "finished, exit 0"'
+out=$("$CFO" fetch feat)
+check "fetch prints the report and gate" 'printf "%s" "$out" | grep -q "GATE: PASS"'
+check "fetch sees no protected paths" 'printf "%s" "$out" | grep -A1 "protected paths" | grep -q "(none)"'
+check "merge stages the branch" '"$CFO" merge feat | grep -q merged && [ -f feature.txt ]'
+git commit -qm "Merge feat"
+
+"$CFO" run bad >/dev/null; "$CFO" wait bad 1 >/dev/null
+check "the gate fails a protected change" '"$CFO" fetch bad | grep -q "GATE: FAIL"'
+check "fetch lists the protected path" '"$CFO" fetch bad | grep -A2 "protected paths" | grep -q AGENTS.md'
+
+check "a missing task file is refused" '! "$CFO" run nope 2>/dev/null'
+check "a bad task id is refused" '! "$CFO" run "a b" 2>/dev/null'
+
+out=$("$CFO" farm -- 'echo cores=$JOBS; cat feature.txt')
+check "farm runs on MAIN" 'printf "%s" "$out" | grep -q "value=42" && printf "%s" "$out" | grep -q "exit 0"'
+out=$("$CFO" farm --sweep 6 -j 3 -- 'test {i} -ne 4')
+check "sweep counts failures" 'printf "%s" "$out" | grep -q "sweep: 6 runs, 1 failed"'
+check "ledger records tasks" '"$CFO" ledger | grep -q feat'
+check "doctor passes locally" '"$CFO" doctor | grep -q "ssh: ok"'
+
+echo "cfo tests: $pass passed, $fail failed"
+[ "$fail" -eq 0 ]

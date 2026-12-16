@@ -1,0 +1,28 @@
+---
+name: codefo
+description: Delegate coding and testing to the user's remote server through CodeFO (cfo) — a local model writes code for small, fully specified tasks on agent/<id> branches, and the server's CPUs run builds, tests and parallel sweeps — to save Claude tokens. Use when the user says "CodeFO", "cfo", "delegate to the server", "use the local model", "use the server's CPUs", or invokes /codefo; also when a project has a .codefo/ folder and the user asks to keep delegating.
+---
+
+# CodeFO — coordinate the server's local model and CPUs
+
+CodeFO lives in the folder this skill links to (`readlink ~/.claude/skills/codefo` → `<CodeFO>/skills/codefo`;
+the CLI is `<CodeFO>/bin/cfo`). Read `<CodeFO>/CLAUDE.md` before the first delegation of a session. It is the
+coordinator's guide: the loop, what to delegate, and the rules. Read `docs/TASKS.md` before writing your first task spec.
+
+## Quick path
+
+1. **Check the server.** Run `cfo doctor`.
+   - No server configured: ask the user for `user@host`, then run `cfo setup user@host` and have the user run `ssh-copy-id` once.
+   - Never ask for or store a password.
+2. **Set up the project.** If it has no `.codefo/config`, run `cfo init`. Then set `TEST` (and `SETUP`/`PROTECTED`) with the user's project commands, fill in the "This project" part of `AGENTS.md`, and commit.
+3. **Write the task.** Use `.codefo/tasks/<id>.md` from `TEMPLATE.md`. Name exact files and line ranges, every value, string and test. Keep it to ~150 lines of code. Commit it.
+4. **Run it.** Run `cfo run <id>`, then start `cfo wait <id>` as a **background** command. Do the work you kept while you wait.
+5. **Review it.** Run `cfo fetch <id>`, read the report and the full diff, then run `cfo merge <id>`. Run the project's full checks, fix, commit and push.
+6. **Use the farm for slow CPU work.** `cfo farm -- '<cmd>'` runs one command; `cfo farm --sweep N -- '<cmd with {i}>'` runs N in parallel.
+7. **Tell the user** briefly what ran, how long (`cfo ledger`), and what you fixed.
+
+## Rules
+
+- Delegate only bounded, mechanical work. Keep design, delicate UI, security, device work and urgent fixes.
+- Run one agent at a time. Never merge without reviewing and running the full checks yourself.
+- Never put secrets or personal data in task files, configs or logs.
