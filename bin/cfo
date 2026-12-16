@@ -20,6 +20,7 @@ KEY="$HOME/.ssh/id_ed25519_codefo"
 REMOTE_ROOT='codefo'         # relative to the server user's home
 LLM_PORT=8080
 AGENT_CMD='~/.kilo/bin/kilo run --auto --title "$CFO_TITLE" "$CFO_PROMPT"'
+AGENT_MATCH='[k]ilo run'     # pgrep -f pattern of a running agent (one GPU slot: a second one is refused)
 [ -f "$MACHINE_CONF" ] && . "$MACHINE_CONF"
 
 die() { printf 'cfo: %s\n' "$*" >&2; exit 1; }
@@ -89,7 +90,7 @@ cmd_server() {   # cfo server install|up|down|status|tunnel [port]|untunnel
       say "installed the model scripts in ~/$REMOTE_ROOT/llm on $HOST (docs/SERVER.md for the first setup)" ;;
     up) rsh "$REMOTE_ROOT/llm/start.sh" ;;
     down) rsh "$REMOTE_ROOT/llm/stop.sh" ;;
-    status) rsh "$REMOTE_ROOT/llm/status.sh; printf 'cpus: '; getconf _NPROCESSORS_ONLN; uptime | sed 's/.*load/load/'; pgrep -fa '[k]ilo run' | sed 's/.*--title \([^ ]*\).*/agent running: \1/' || echo 'agent: idle'" ;;
+    status) rsh "$REMOTE_ROOT/llm/status.sh; printf 'cpus: '; getconf _NPROCESSORS_ONLN; uptime | sed 's/.*load/load/'; pgrep -fa $(q "$AGENT_MATCH") | sed 's/.*--title \([^ ]*\).*/agent running: \1/' | head -3 || echo 'agent: idle'" ;;
     tunnel)
       port=${2:-$LLM_PORT}
       # shellcheck disable=SC2046
@@ -130,7 +131,7 @@ cmd_init() {   # cfo init [name]
   [ -f .codefo/tasks/TEMPLATE.md ] || cp "$CFO_HOME/templates/task.md" .codefo/tasks/TEMPLATE.md
   load_project
   need_host
-  rsh "set -e; mkdir -p $PDIR/work; [ -d $PDIR/origin.git ] || git init -q --bare $PDIR/origin.git"
+  rsh "set -e; mkdir -p $PDIR/work; [ -d $PDIR/origin.git ] || git init -q --bare $PDIR/origin.git; git -C $PDIR/origin.git symbolic-ref HEAD refs/heads/$MAIN"
   ensure_remote
   say "project '$NAME' ready on $HOST: commit .codefo/ and AGENTS.md, then 'cfo sync'"
 }
@@ -142,7 +143,7 @@ cmd_sync() {
     | sed 's/^/server: /'
 }
 
-agent_busy() { rsh "pgrep -f '[k]ilo run' >/dev/null"; }
+agent_busy() { rsh "pgrep -f $(q "$AGENT_MATCH") >/dev/null"; }
 
 cmd_run() {   # cfo run TASK [task-file]
   task=${1:?usage: cfo run TASK [task-file]}; load_project; need_host
@@ -212,7 +213,7 @@ cmd_merge() {   # cfo merge TASK — run the local gate on the branch, then merg
 cmd_log() { task=${1:?usage: cfo log TASK}; load_project; need_host; rsh "cat $PDIR/work/agent-$task.log"; }
 
 cmd_stop() {   # cfo stop — stop the running agent (the model keeps running)
-  need_host; rsh "pkill -f '[k]ilo run' && echo 'agent stopped' || echo 'no agent running'"
+  need_host; rsh "pkill -f $(q "$AGENT_MATCH") && echo 'agent stopped' || echo 'no agent running'"
 }
 
 cmd_gate() { load_project; sh -c "$GATE"; }

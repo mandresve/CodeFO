@@ -30,8 +30,9 @@ git push -q -u origin "agent/$CFO_TASK"
 { echo "# report $CFO_TASK"; tail -n 1 "$WORK/gate.out"; } > "$CFO_REPORT"
 EOF
 chmod +x "$HOME/bin/fake-agent"
+# The agent command carries the test folder so AGENT_MATCH never sees a real agent on the same machine.
 "$CFO" setup local >/dev/null
-printf 'AGENT_CMD=%s\n' "'$HOME/bin/fake-agent'" >> "$CODEFO_CONFIG_DIR/config"
+printf 'AGENT_CMD=%s\nAGENT_MATCH=%s\n' "'$HOME/bin/fake-agent'" "'$HOME/bin/[f]ake-agent'" >> "$CODEFO_CONFIG_DIR/config"
 
 # The project.
 P="$T/proj"; mkdir -p "$P"; cd "$P" || exit 1
