@@ -9,8 +9,8 @@
   <img src="https://img.shields.io/badge/macOS%20%C2%B7%20Linux-supported-2ea043?style=flat-square" alt="macOS and Linux">
   <img src="https://img.shields.io/badge/local%20LLM-llama.cpp%20%C2%B7%20Ollama%20%C2%B7%20LM%20Studio-b06bff?style=flat-square" alt="Local LLM">
   <img src="https://img.shields.io/badge/crew-Kilo%20%C2%B7%20Codex%20%C2%B7%20Claude%20Code-f0a020?style=flat-square" alt="Crew agents">
-  <img src="https://img.shields.io/badge/tests-97%20passing-2ea043?style=flat-square" alt="Tests">
-  <img src="https://img.shields.io/badge/version-0.4.0-555?style=flat-square" alt="Version">
+  <img src="https://img.shields.io/badge/tests-99%20passing-2ea043?style=flat-square" alt="Tests">
+  <img src="https://img.shields.io/badge/version-0.4.1-555?style=flat-square" alt="Version">
 </p>
 
 <p align="center">

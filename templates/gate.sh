@@ -19,7 +19,8 @@ else
   say "changed files: $(printf '%s\n' "$changed" | grep -c .)"
   bad=$(printf '%s\n' "$changed" | grep -E "$PROTECTED" || true)
   [ -z "$bad" ] || { say "FAIL protected paths changed:"; printf '  %s\n' $bad; fail=1; }
-  [ -z "$(git status --porcelain --untracked-files=no)" ] || { say "FAIL uncommitted changes"; fail=1; }
+  if [ "${CFO_COMMIT:-agent}" = cfo ]; then say "uncommitted changes allowed: CodeFO commits them and runs this gate again"
+  else [ -z "$(git status --porcelain --untracked-files=no)" ] || { say "FAIL uncommitted changes"; fail=1; }; fi
 fi
 
 if sh -c "$TEST" > "$WORK/gate-test.log" 2>&1; then

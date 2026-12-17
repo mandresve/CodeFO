@@ -98,7 +98,9 @@ The machine you work on can be a server too: `cfo server add mac local --roles a
 `~/codefo/` there; `--roles agent` keeps farm jobs on the real servers). Then pin lanes to it:
 - **Codex:** `cfo lane add codex --agent codex --slots 2 --servers mac`. It works in its `workspace-write` sandbox
   with the project folder (`$CFO_PROJECT_DIR`) writable. The sandbox keeps `.git` read-only, so the lane has
-  `COMMIT=cfo`: CodeFO commits and pushes the agent's changes when it ends, and the prompt tells it so.
+  `COMMIT=cfo`: CodeFO commits the agent's changes when it ends, runs the gate itself on that commit, then pushes;
+  `cfo fetch` shows that gate under "CodeFO gate (after its commit)". The agent's own gate run allows its
+  uncommitted edits (`CFO_COMMIT=cfo`), so it reports the tests, not a false failure.
 - **A local model** (Ollama on 11434, LM Studio on 1234): `cfo server add mac local --roles agent --managed no
   --port 11434`, then `cfo lane add qwen-mac --agent codex --oss ollama --model <model> --servers mac`. A model
   CodeFO does not start takes tasks only while it answers. With llama.cpp's scripts installed in `~/codefo/llm`

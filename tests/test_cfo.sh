@@ -103,12 +103,15 @@ check "each task had its own worktree" '[ -d "$HOME/codefo/projects/demo/tasks/p
 check "slots free again after the run" '"$CFO" lanes | grep cloud | grep -q "0/2 busy"'
 check "stop ends a running task" 'FAKE_SLEEP=30 "$CFO" run p5 >/dev/null && "$CFO" stop p5 | grep -q stopped && "$CFO" lanes | grep local | grep -q "0/1"'
 # A sandboxed agent (codex) cannot write .git: with COMMIT=cfo, CodeFO commits and pushes what it leaves.
-printf '#!/bin/sh\necho edited > "sandboxed-$CFO_TASK.txt"\necho "# report $CFO_TASK" > "$CFO_REPORT"\n' > "$HOME/bin/edit-only"; chmod +x "$HOME/bin/edit-only"
+printf '#!/bin/sh\necho edited > "sandboxed-$CFO_TASK.txt"\necho more >> README.md\nsh -c "$CFO_GATE" > "$WORK/sbx-gate.out" 2>&1\n{ echo "# report $CFO_TASK"; tail -n 1 "$WORK/sbx-gate.out"; } > "$CFO_REPORT"\n' > "$HOME/bin/edit-only"; chmod +x "$HOME/bin/edit-only"
 "$CFO" lane add sbx --cmd "$HOME/bin/edit-only" >/dev/null; echo COMMIT=cfo >> "$CODEFO_CONFIG_DIR/lanes/sbx.conf"
 sed -i.bak "s/^LANES=.*/LANES='local cloud sbx'/" .codefo/config && rm .codefo/config.bak
 cp .codefo/tasks/TEMPLATE.md .codefo/tasks/p6.md; git add -A; git commit -qm "sandbox lane"
 "$CFO" run p6 --lane sbx >/dev/null; "$CFO" wait p6 --poll 1 >/dev/null
 check "CodeFO commits a sandboxed agent's changes" '"$CFO" fetch p6 >/dev/null && git show codefo/agent/p6 --stat | grep -q "sandboxed-p6.txt"'
+out=$("$CFO" fetch p6)
+check "a sandboxed agent's own gate allows its uncommitted edits" 'printf "%s" "$out" | sed -n "/--- report/,/--- CodeFO gate/p" | grep -q "GATE: PASS"'
+check "CodeFO runs the gate after its commit and fetch shows it" 'printf "%s" "$out" | grep -A4 "CodeFO gate (after its commit)" | grep -q "GATE: PASS"'
 check "doctor passes locally" '"$CFO" doctor | grep -q "ssh: ok"'
 
 # Several servers, setups, distributed farm, per-GPU instances: their own suite, run from here too.

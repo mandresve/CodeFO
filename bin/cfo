@@ -547,11 +547,14 @@ rm -f "$work/agent-$TASK.end" "$work/agent-report-$TASK.md"
 CFO_TITLE="agent-$TASK"; CFO_SLOT=$k; CFO_LLM_PORT=$port; CFO_LLM_URL="http://127.0.0.1:$port/v1"
 CFO_PROJECT_DIR=$proj
 export GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL CFO_SLOT CFO_LLM_PORT CFO_LLM_URL CFO_PROJECT_DIR
-export CFO_TITLE CFO_PROMPT CFO_MODEL CFO_GATE WORK="$work" CFO_TASK="$TASK" CFO_TASK_FILE="$work/task-$TASK.md" CFO_REPORT="$work/agent-report-$TASK.md"
+export CFO_TITLE CFO_PROMPT CFO_MODEL CFO_GATE CFO_COMMIT WORK="$work" CFO_TASK="$TASK" CFO_TASK_FILE="$work/task-$TASK.md" CFO_REPORT="$work/agent-report-$TASK.md"
 reg="$RUNNING/${PROJECT}__$TASK"
-# COMMIT=cfo: the agent cannot write .git (a sandbox), so its changes are committed and pushed here when it ends.
+# COMMIT=cfo: the agent cannot write .git (a sandbox), so its changes are committed here when it ends; then CodeFO
+# runs the gate itself on the committed branch (the agent's own run saw uncommitted files and maybe no network) and
+# pushes. `cfo fetch` shows that gate's summary.
 post=true
-[ "$CFO_COMMIT" = cfo ] && post="git add -A && { git diff --cached --quiet || git commit -qm 'agent: $TASK (committed by CodeFO)'; }; git push -q -u origin 'agent/$TASK'"
+rm -f "$work/agent-gate-$TASK.log"
+[ "$CFO_COMMIT" = cfo ] && post="git add -A && { git diff --cached --quiet || git commit -qm 'agent: $TASK (committed by CodeFO)'; }; CFO_COMMIT=agent sh -c \"\$CFO_GATE\" > '$work/agent-gate-$TASK.log' 2>&1; git push -q -u origin 'agent/$TASK'"
 nohup sh -c "[ -f '$SECRETS' ] && . '$SECRETS'; $CFO_SETUP; $CFO_AGENT_CMD; rc=\$?; $post; echo \$rc > '$work/agent-$TASK.end'; date +%s >> '$work/agent-$TASK.end'; rm -f '$reg'" \
   > "$work/agent-$TASK.log" 2>&1 &
 echo "$LANE $! $k" > "$reg"
@@ -636,6 +639,7 @@ cmd_fetch() {   # cfo fetch TASK
   say "fetched $ref from $S_ALIAS: $(git rev-list --count "$MAIN..$ref") commits, $(git diff --shortstat "$MAIN...$ref")"
   say "--- report"
   rsh "cat $PDIR/work/agent-report-$task.md 2>/dev/null || echo '(no report written)'"
+  rsh "f=$PDIR/work/agent-gate-$task.log; [ -f \$f ] && { echo '--- CodeFO gate (after its commit)'; tail -n 4 \$f; }; true"
   say "--- protected paths touched"
   git diff --name-only "$MAIN...$ref" | grep -E "$PROTECTED" || say "(none)"
   rsh "cat $PDIR/work/agent-$task.start $PDIR/work/agent-$task.end $PDIR/work/agent-$task.lane 2>/dev/null" | tr '\n' ' ' | {
