@@ -9,8 +9,8 @@
   <img src="https://img.shields.io/badge/macOS%20%C2%B7%20Linux-supported-2ea043?style=flat-square" alt="macOS and Linux">
   <img src="https://img.shields.io/badge/local%20LLM-llama.cpp%20%C2%B7%20Ollama%20%C2%B7%20LM%20Studio-b06bff?style=flat-square" alt="Local LLM">
   <img src="https://img.shields.io/badge/crew-Kilo%20%C2%B7%20Codex%20%C2%B7%20Claude%20Code-f0a020?style=flat-square" alt="Crew agents">
-  <img src="https://img.shields.io/badge/tests-99%20passing-2ea043?style=flat-square" alt="Tests">
-  <img src="https://img.shields.io/badge/version-0.4.1-555?style=flat-square" alt="Version">
+  <img src="https://img.shields.io/badge/tests-102%20passing-2ea043?style=flat-square" alt="Tests">
+  <img src="https://img.shields.io/badge/version-0.4.2-555?style=flat-square" alt="Version">
 </p>
 
 <p align="center">
@@ -171,7 +171,7 @@ cfo lane add haiku --agent claude --model haiku --servers mac
 | | `cfo sync` · `cfo gate` | Push `main` to the server · run the gate locally |
 | **Agent** | `cfo run <task> [file] [--on alias]` | Start an agent on the server with a free slot |
 | | `cfo queue <task>...` | Start each task as soon as a slot frees up (background) |
-| | `cfo status [task]` · `cfo wait <task>` · `cfo log <task>` | Watch it, block until it ends (run in the background), full log |
+| | `cfo status [task]` · `cfo wait <task>... [--any]` · `cfo log <task>` | Watch it; `wait` prints each task the moment it ends (`--any`: return at the first, so you can review it while the rest run); full log |
 | | `cfo fetch <task>` · `cfo merge <task>` · `cfo stop` | Bring the branch and report, stage the merge, stop the agent |
 | **CPUs** | `cfo farm [--ref R] [--on alias] -- <cmd>` | One command on all cores of the least loaded server, in a fresh checkout |
 | | `cfo farm --sweep N [-j J] -- <cmd {i}>` | N runs split over every server's CPUs; failures counted; `cfo farm-get <id>` copies the logs |

@@ -101,6 +101,13 @@ check "the api lane passed its model and the secret" '"$CFO" fetch p2 | grep -q 
 check "the agent knows its project folder (codex --add-dir)" '"$CFO" fetch p2 | grep -q "proj=/.*/home/codefo/projects/demo\$"'
 check "each task had its own worktree" '[ -d "$HOME/codefo/projects/demo/tasks/p2" ] && [ -d "$HOME/codefo/projects/demo/tasks/p3" ]'
 check "slots free again after the run" '"$CFO" lanes | grep cloud | grep -q "0/2 busy"'
+for t in q1 q2; do cp .codefo/tasks/TEMPLATE.md .codefo/tasks/$t.md; done; git add -A; git commit -qm "q tasks"
+FAKE_SLEEP=6 "$CFO" run q2 --lane cloud >/dev/null; FAKE_SLEEP=1 "$CFO" run q1 --lane local >/dev/null
+out=$("$CFO" wait q2 q1 --any --poll 1)
+check "wait --any returns at the first task to end, named" 'printf "%s" "$out" | grep -q "task q1 .*finished" && ! printf "%s" "$out" | grep -q "task q2"'
+out=$("$CFO" wait q2 q1 --poll 1)
+check "wait prints every task as it ends" '[ "$(printf "%s\n" "$out" | grep -c finished)" -eq 2 ]'
+check "wait refuses a task with no run and no task file" '! "$CFO" wait nosuch --poll 1 2>/dev/null'
 check "stop ends a running task" 'FAKE_SLEEP=30 "$CFO" run p5 >/dev/null && "$CFO" stop p5 | grep -q stopped && "$CFO" lanes | grep local | grep -q "0/1"'
 # A sandboxed agent (codex) cannot write .git: with COMMIT=cfo, CodeFO commits and pushes what it leaves.
 printf '#!/bin/sh\necho edited > "sandboxed-$CFO_TASK.txt"\necho more >> README.md\nsh -c "$CFO_GATE" > "$WORK/sbx-gate.out" 2>&1\n{ echo "# report $CFO_TASK"; tail -n 1 "$WORK/sbx-gate.out"; } > "$CFO_REPORT"\n' > "$HOME/bin/edit-only"; chmod +x "$HOME/bin/edit-only"

@@ -611,25 +611,40 @@ cmd_status() {   # cfo status [TASK]
   cmd_lanes
 }
 
-cmd_wait() {   # cfo wait TASK... [--poll S] — blocks until every task named ends; meant for a background job
-  task_args "$@"; [ -n "$T_ARGS" ] || die "usage: cfo wait TASK... [--poll S]"
+cmd_wait() {   # cfo wait TASK... [--any] [--poll S] — prints each task the moment it ends, in the order they end;
+  # returns when all have ended, or with --any at the first one. Queued tasks not started yet are waited for.
+  # Meant for a background job: with --any the captain is woken per task and can fetch it while the rest run.
+  any=0; rest=""
+  for a in "$@"; do [ "$a" = --any ] && any=1 || rest="$rest $a"; done
+  task_args $rest; [ -n "$T_ARGS" ] || die "usage: cfo wait TASK... [--any] [--poll S]"
   for task in $T_ARGS; do valid_id task "$task"; done
   load_project
-  for task in $T_ARGS; do
-    task_server "$task"
-    misses=0   # a server that does not answer is tolerated 5 times in a row (a reboot, a network blip)
-    while :; do
+  pending=$T_ARGS
+  # Tries per task: a server that does not answer is tolerated 5 times in a row (a reboot, a network blip).
+  for task in $T_ARGS; do eval "miss_$(printf %s "$task" | tr -c 'A-Za-z0-9_\n' _)=0"; done
+  while [ -n "$(printf %s "$pending" | tr -d ' ')" ]; do
+    still=""
+    for task in $pending; do
+      task_server "$task"
+      v="miss_$(printf %s "$task" | tr -c 'A-Za-z0-9_\n' _)"
       st=$(rsh "cd $PDIR/work 2>/dev/null || exit 3; if [ -f agent-$task.end ]; then echo end; elif [ -f agent-$task.start ]; then echo run; else echo none; fi" 2>/dev/null)
       case "$st" in
-        end) break ;;
-        run) misses=0 ;;
-        none) die "task $task was never started on $S_ALIAS" ;;
-        *) misses=$((misses + 1)); [ $misses -lt 5 ] || die "$S_ALIAS does not answer about task $task (5 tries)"; warn "no answer from $S_ALIAS about $task, retrying" ;;
+        end)
+          rsh "cd $PDIR/work; s=\$(cat agent-$task.start); e=\$(sed -n 2p agent-$task.end); echo \"task $task (\$(cat agent-$task.lane 2>/dev/null)@$S_ALIAS): finished, exit \$(head -1 agent-$task.end), \$(( (e-s)/60 )) min\""
+          [ "$any" -eq 1 ] && return 0
+          continue ;;
+        run) eval "$v=0" ;;
+        none) [ -f ".codefo/tasks/$task.md" ] || die "task $task was never started on $S_ALIAS and has no task file"
+              eval "$v=0" ;;   # still queued: cfo queue starts it when a slot frees
+        *) eval "$v=\$((\$$v + 1))"; [ "$(eval echo \$$v)" -lt 5 ] || die "$S_ALIAS does not answer about task $task (5 tries)"
+           warn "no answer from $S_ALIAS about $task, retrying" ;;
       esac
-      sleep "$T_POLL"
+      still="$still $task"
     done
-    rsh "cd $PDIR/work; s=\$(cat agent-$task.start); e=\$(sed -n 2p agent-$task.end); echo \"task $task (\$(cat agent-$task.lane 2>/dev/null)@$S_ALIAS): finished, exit \$(head -1 agent-$task.end), \$(( (e-s)/60 )) min\""
+    pending=$still
+    [ -n "$(printf %s "$pending" | tr -d ' ')" ] && sleep "$T_POLL"
   done
+  return 0
 }
 
 cmd_fetch() {   # cfo fetch TASK
@@ -784,7 +799,7 @@ Machine:  setup user@host [key] | doctor | install-skill
 Servers:  servers | server add ALIAS user@host|local [--gpus N] [--slots N] [--root DIR] [--port P] [--roles R] [--managed yes|no]
           server rm ALIAS | server install|up|down|status|bench|tunnel [port]|untunnel [--on ALIAS]
 Project:  init [name] | sync | gate | use [SETUP] | setups new NAME [--servers 'a b'] [--lanes L] [--farm 'a b']
-Agent:    run TASK [file] [--lane L] [--on A] | queue TASK... [--poll S] | status [TASK] | wait TASK... [--poll S]
+Agent:    run TASK [file] [--lane L] [--on A] | queue TASK... [--poll S] | status [TASK] | wait TASK... [--any] [--poll S]
           log TASK | fetch TASK | merge TASK | stop TASK
 Lanes:    lanes | lane add NAME [--agent kilo|codex|claude] [--model M] [--oss ollama|lmstudio] [--slots N] [--api|--local]
           [--servers 'a b'] [--cmd CMD] | lane rm NAME
