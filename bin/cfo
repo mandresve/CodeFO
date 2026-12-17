@@ -567,30 +567,71 @@ EOF
 }
 
 task_args() {   # parse TASK... [file] --lane L --on A --poll S into T_ARGS T_LANE T_ON T_POLL
-  T_ARGS=""; T_LANE=""; T_ON=""; T_POLL=60
+  T_ARGS=""; T_LANE=""; T_ON=""; T_POLL=60; T_AFTER=""; T_FORCE=0
   while [ $# -gt 0 ]; do case "$1" in
     --lane) T_LANE=${2:?--lane LANE}; shift 2 ;; --on) T_ON=${2:?--on ALIAS}; shift 2 ;; --poll) T_POLL=${2:?--poll S}; shift 2 ;;
+    --after) T_AFTER="$T_AFTER ${2:?--after 'TASK...'}"; shift 2 ;; --force) T_FORCE=1; shift ;;
     *) T_ARGS="$T_ARGS $1"; shift ;; esac; done
   [ -z "$T_LANE" ] || valid_id name "$T_LANE"; [ -z "$T_ON" ] || valid_id name "$T_ON"; valid_id int "$T_POLL"
 }
 
-cmd_run() {   # cfo run TASK [task-file] [--lane LANE] [--on ALIAS]
+# Dependencies: a task file may say "Depends on: a b" (one line, optionally in **bold**); `--after 'a b'` adds more.
+# A dependency is met once its agent branch is merged into MAIN here (agents branch from MAIN, so the dependent
+# task must see that work). Independent tasks need no line and run in parallel.
+task_deps() {   # task_deps FILE — the ids after "Depends on:"
+  sed -n 's/^[*_ ]*[Dd]epends on:[*_ ]*//p' "$1" | head -1 | tr ',' ' ' | tr -d '`*'
+}
+deps_unmet() {   # deps_unmet DEP... — print the dependencies not merged into MAIN yet
+  for d in "$@"; do
+    valid_id task "$d"
+    git rev-parse -q --verify "codefo/agent/$d" >/dev/null 2>&1 && git merge-base --is-ancestor "codefo/agent/$d" "$MAIN" 2>/dev/null && continue
+    printf '%s ' "$d"
+  done
+}
+
+cmd_run() {   # cfo run TASK [task-file] [--lane LANE] [--on ALIAS] [--after 'A B'] [--force]
   task_args "$@"; set -- $T_ARGS
   task=${1:?usage: cfo run TASK [task-file] [--lane LANE] [--on ALIAS]}; valid_id task "$task"; load_project
   file=${2:-.codefo/tasks/$task.md}
   [ -f "$file" ] || die "no task file $file (copy .codefo/tasks/TEMPLATE.md)"
+  if [ "$T_FORCE" -eq 0 ]; then
+    unmet=$(deps_unmet $(task_deps "$file") $T_AFTER)
+    [ -z "$unmet" ] || die "task $task depends on work not merged into $MAIN yet: $unmet(fetch and merge them, use cfo queue, or --force)"
+  fi
   run_task "$task" "$file" "$T_LANE" "$T_ON"; rc=$?
   [ $rc -eq 2 ] && die "no free slot on any lane this project accepts (LANES='$LANES', servers: $SERVERS): cfo lanes, cfo queue, or wait"
   return $rc
 }
 
-cmd_queue() {   # cfo queue TASK... [--lane LANE] [--on ALIAS] [--poll S] — start each task as soon as a slot is free
-  task_args "$@"; [ -n "$T_ARGS" ] || die "usage: cfo queue TASK... [--lane L] [--on A] [--poll S]"
+cmd_queue() {   # cfo queue TASK... [--lane LANE] [--on ALIAS] [--poll S] [--after 'A B'] — start each task as soon as
+  # a slot is free and its dependencies ("Depends on:" in its file, plus --after for all) are merged into MAIN.
+  # Independent tasks start side by side on free slots; dependent ones wait. Ends when every task has started.
+  task_args "$@"; [ -n "$T_ARGS" ] || die "usage: cfo queue TASK... [--lane L] [--on A] [--poll S] [--after 'A B']"
   load_project
   for task in $T_ARGS; do valid_id task "$task"; [ -f ".codefo/tasks/$task.md" ] || die "no task file .codefo/tasks/$task.md"; done
-  for task in $T_ARGS; do
-    while :; do run_task "$task" ".codefo/tasks/$task.md" "$T_LANE" "$T_ON"; [ $? -eq 2 ] || break; sleep "$T_POLL"; done
+  for task in $T_ARGS; do   # a dependency must be in the queue, merged already, or at least started before
+    for d in $(task_deps ".codefo/tasks/$task.md") $T_AFTER; do
+      [ "$d" = "$task" ] && die "task $task depends on itself"
+      inlist "$d" "$T_ARGS" || [ -f "$STATE_DIR/$NAME/$d" ] || [ -z "$(deps_unmet "$d")" ] ||
+        die "task $task depends on $d, which is not queued, not started and not merged"
+    done
   done
+  pending=$T_ARGS; waiting_said=""
+  while [ -n "$(printf %s "$pending" | tr -d ' ')" ]; do
+    still=""; started=0
+    for task in $pending; do
+      unmet=$(deps_unmet $(task_deps ".codefo/tasks/$task.md") $T_AFTER)
+      if [ -n "$unmet" ]; then
+        inlist "$task" "$waiting_said" || { say "queue: $task waits for $unmet(merge them into $MAIN)"; waiting_said="$waiting_said $task"; }
+        still="$still $task"; continue
+      fi
+      run_task "$task" ".codefo/tasks/$task.md" "$T_LANE" "$T_ON"; rc=$?
+      if [ $rc -eq 2 ]; then still="$still $task"; else started=1; fi
+    done
+    pending=$still
+    [ -n "$(printf %s "$pending" | tr -d ' ')" ] && [ $started -eq 0 ] && sleep "$T_POLL"
+  done
+  return 0
 }
 
 cmd_status() {   # cfo status [TASK]
@@ -799,7 +840,7 @@ Machine:  setup user@host [key] | doctor | install-skill
 Servers:  servers | server add ALIAS user@host|local [--gpus N] [--slots N] [--root DIR] [--port P] [--roles R] [--managed yes|no]
           server rm ALIAS | server install|up|down|status|bench|tunnel [port]|untunnel [--on ALIAS]
 Project:  init [name] | sync | gate | use [SETUP] | setups new NAME [--servers 'a b'] [--lanes L] [--farm 'a b']
-Agent:    run TASK [file] [--lane L] [--on A] | queue TASK... [--poll S] | status [TASK] | wait TASK... [--any] [--poll S]
+Agent:    run TASK [file] [--lane L] [--on A] | queue TASK... [--after 'A B'] [--poll S] | status [TASK] | wait TASK... [--any] [--poll S]
           log TASK | fetch TASK | merge TASK | stop TASK
 Lanes:    lanes | lane add NAME [--agent kilo|codex|claude] [--model M] [--oss ollama|lmstudio] [--slots N] [--api|--local]
           [--servers 'a b'] [--cmd CMD] | lane rm NAME

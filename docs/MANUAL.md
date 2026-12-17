@@ -208,6 +208,7 @@ cfo run add-search          # returns at once: "agent started: add-search"
 cfo status add-search       # how long it has been running, and the last lines of its log
 cfo wait add-search         # blocks until it ends (put it in the background)
 cfo wait a b c --any        # returns at the first of them to end (a queued one counts once it runs and ends)
+cfo queue a b c             # independent ones start together; a spec with "Depends on: a" waits until agent/a is merged
 ```
 Only one agent runs at a time, because one GPU slot holds the whole context. Farm jobs can run alongside it.
 

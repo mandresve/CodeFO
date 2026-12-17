@@ -3,6 +3,8 @@
 <!-- Copy to .codefo/tasks/<task-id>.md, fill in, commit, then `cfo run <task-id>`.
      Size: one feature or fix, ≤ ~150 changed lines plus tests, ≤ ~10 files of context. -->
 
+<!-- Needs other tasks merged first? Add a line "Depends on: <id> <id>". Without it the task is independent. -->
+
 **Context budget:** read each file once, only the line ranges named here (`sed -n`); keep notes in your todo list.
 Patterns to copy: <a commit or file that already does something similar: `git show <hash> --stat`>.
 

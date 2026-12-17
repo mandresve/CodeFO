@@ -108,6 +108,20 @@ check "wait --any returns at the first task to end, named" 'printf "%s" "$out" |
 out=$("$CFO" wait q2 q1 --poll 1)
 check "wait prints every task as it ends" '[ "$(printf "%s\n" "$out" | grep -c finished)" -eq 2 ]'
 check "wait refuses a task with no run and no task file" '! "$CFO" wait nosuch --poll 1 2>/dev/null'
+# Dependencies: d2 needs d1 merged; d3 is independent.
+cp .codefo/tasks/TEMPLATE.md .codefo/tasks/d1.md; cp .codefo/tasks/TEMPLATE.md .codefo/tasks/d3.md
+{ echo "Depends on: d1"; cat .codefo/tasks/TEMPLATE.md; } > .codefo/tasks/d2.md
+git add -A; git commit -qm "dep tasks"
+check "run refuses a task whose dependency is not merged" '! "$CFO" run d2 2>/dev/null'
+check "queue refuses a dependency that is nowhere" '{ echo "Depends on: zz"; cat .codefo/tasks/TEMPLATE.md; } > .codefo/tasks/d4.md && ! "$CFO" queue d4 --poll 1 2>/dev/null'
+rm -f .codefo/tasks/d4.md
+"$CFO" queue d1 d2 d3 --poll 1 > "$T/queue.out" 2>&1 & qpid=$!
+"$CFO" wait d1 d3 --poll 1 >/dev/null
+check "independent tasks start without waiting for each other" '"$CFO" status d3 | grep -q finished'
+check "the dependent task waits until its dependency is merged" 'grep -q "d2 waits for d1" "$T/queue.out" && ! "$CFO" status d2 | grep -q "running\|finished"'
+"$CFO" fetch d1 >/dev/null && "$CFO" merge d1 >/dev/null
+"$CFO" wait d2 --poll 1 >/dev/null; wait $qpid
+check "after the merge the queue starts the dependent task" '"$CFO" status d2 | grep -q "finished, exit 0"'
 check "stop ends a running task" 'FAKE_SLEEP=30 "$CFO" run p5 >/dev/null && "$CFO" stop p5 | grep -q stopped && "$CFO" lanes | grep local | grep -q "0/1"'
 # A sandboxed agent (codex) cannot write .git: with COMMIT=cfo, CodeFO commits and pushes what it leaves.
 printf '#!/bin/sh\necho edited > "sandboxed-$CFO_TASK.txt"\necho more >> README.md\nsh -c "$CFO_GATE" > "$WORK/sbx-gate.out" 2>&1\n{ echo "# report $CFO_TASK"; tail -n 1 "$WORK/sbx-gate.out"; } > "$CFO_REPORT"\n' > "$HOME/bin/edit-only"; chmod +x "$HOME/bin/edit-only"

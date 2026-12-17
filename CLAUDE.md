@@ -16,6 +16,9 @@ its context small, review everything it produces and never let unreviewed code r
 4. **Run:** `cfo run <id>`, then `cfo wait <id>` as a background job. Never poll in a loop in the foreground. With several
    tasks (`cfo queue a b c`), wait with `cfo wait a b c --any`: it wakes you at each task that ends; fetch and merge
    that one, then wait again on the rest.
+   **Order:** independent tasks need nothing and run side by side. A task that needs another's code says
+   `Depends on: <id> …` in its spec; `cfo run` refuses it and `cfo queue` holds it until those branches are merged
+   into main here (agents branch from main), so merge each finished dependency promptly.
    Meanwhile do the work you kept: design, UI, the next spec, reviews.
 5. **Fetch and review:** `cfo fetch <id>`; read the report and `git diff main...codefo/agent/<id>` in full.
    Check: does it match the spec, are the tests real (do they fail without the code?), are values and strings
