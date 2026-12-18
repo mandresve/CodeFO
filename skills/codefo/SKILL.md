@@ -12,15 +12,16 @@ coordinator's guide: the loop, what to delegate, and the rules. Read `docs/TASKS
 ## Quick path
 
 1. **Check the server.** Run `cfo doctor`.
-   - No server configured: ask the user for `user@host`, then run `cfo setup user@host` and have the user run `ssh-copy-id` once.
+   - Nothing configured: ask where agents should run (this machine, a server as `user@host`, or both) and which crew the user accepts (a cloud model receives the code). Then run `cfo start --yes --local --server user@host --crew 'opencode codex'` with what they chose, or have them run `cfo start` in a terminal, which asks everything. A new server needs `ssh-copy-id` once, run by the user.
    - Never ask for or store a password.
    - Several servers: `cfo servers` probes them all; `cfo use` shows the project's active setup (`docs/SERVERS.md`).
-2. **Set up the project.** If it has no `.codefo/config`, run `cfo init`. Then set `TEST` (and `SETUP`/`PROTECTED`) with the user's project commands, fill in the "This project" part of `AGENTS.md`, and commit.
-3. **Write the task.** Use `.codefo/tasks/<id>.md` from `TEMPLATE.md`. Name exact files and line ranges, every value, string and test. Keep it to ~150 lines of code. Commit it.
-4. **Run it.** Run `cfo run <id>` (it picks a server with a free slot), then start `cfo wait <id>` as a **background** command. With several specs, `cfo queue a b c` in the background starts each as slots free up, and `cfo wait a b c --any` in the background wakes you as **each** one ends: fetch, review and merge it, then start `cfo wait --any` again on the rest. Tasks that need another task's code get a line `Depends on: <id>` in their spec: `cfo queue` starts the independent ones at once and holds each dependent one until its dependencies are merged into main (so fetch, review and merge them as they end); `cfo run` refuses an unmet one (`--force` overrides). Do the work you kept while you wait.
-5. **Review it.** Run `cfo fetch <id>`, read the report and the full diff, then run `cfo merge <id>`. Run the project's full checks, fix, commit and push.
-6. **Use the farm for slow CPU work.** `cfo farm -- '<cmd>'` runs one command; `cfo farm --sweep N -- '<cmd with {i}>'` runs N in parallel, split over every server's CPUs.
-7. **Tell the user** briefly what ran, how long (`cfo ledger`), and what you fixed.
+2. **Set up the project.** If it has no git or no `.codefo/config`, propose `cfo init --yes` and run it once the user agrees: it makes the repository, a .gitignore that keeps secrets out, the first commit, and CodeFO's files, finds the main branch and the test command, and syncs. Then check `TEST` (and `SETUP`/`PROTECTED`) with the user's project commands, fill in the "This project" part of `AGENTS.md`, and commit.
+3. **Plan for every resource.** Run `cfo plan`: free slots, each lane's record, ready specs. Split the goal into independent tasks that fill the slots, and give each a `Size:` (small, medium, large), so it lands on the lightest lane that can do it. The sizes and rules are in `<CodeFO>/CLAUDE.md`, "Use every resource".
+4. **Write the task.** Use `.codefo/tasks/<id>.md` from `TEMPLATE.md`. Name exact files and line ranges, every value, string and test. Keep it to ~150 lines of code. Commit it.
+5. **Run it.** Run `cfo run <id>` (it picks a server with a free slot), then start `cfo wait <id>` as a **background** command. With several specs, `cfo queue a b c` in the background starts each as slots free up, and `cfo wait a b c --any` in the background wakes you as **each** one ends: fetch, review and merge it, then start `cfo wait --any` again on the rest. Tasks that need another task's code get a line `Depends on: <id>` in their spec: `cfo queue` starts the independent ones at once and holds each dependent one until its dependencies are merged into main (so fetch, review and merge them as they end); `cfo run` refuses an unmet one (`--force` overrides). Do the work you kept while you wait.
+6. **Review it.** Run `cfo fetch <id>`, read the report and the full diff, then run `cfo merge <id>`. Run the project's full checks, fix, commit and push.
+7. **Use the farm for slow CPU work.** `cfo farm -- '<cmd>'` runs one command; `cfo farm --sweep N -- '<cmd with {i}>'` runs N in parallel, split over every server's CPUs.
+8. **Tell the user** briefly what ran, how long (`cfo ledger`), and what you fixed.
 
 ## Rules
 

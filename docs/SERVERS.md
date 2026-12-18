@@ -88,7 +88,7 @@ project through the git remote `codefo-<alias>` (`codefo` for `default`).
 - A **local** lane, the server's own model, has slots on every agent server.
 - An **api** lane's `SLOTS` are one pool across all servers, because they stand for the provider's rate limit.
   `cfo lane add … --servers 'lab1'` restricts a lane to some servers.
-- A lane's agent: `--agent kilo` (default), `codex` or `claude` write the command for you (`--cmd` for any other
+- A lane's agent: `--agent kilo` (default), `codex`, `claude` or `opencode` write the command for you (`--cmd` for any other
   CLI). Codex and Claude Code use their provider's cloud model, so they are api lanes; `--agent codex --oss
   ollama|lmstudio` drives a model served on that machine instead, a local lane.
 
@@ -108,4 +108,13 @@ The machine you work on can be a server too: `cfo server add mac local --roles a
 - **Claude Code:** `cfo lane add haiku --agent claude --model haiku --servers mac` (print mode, edits accepted,
   shell allowed; no sandbox).
 - Pin the server's own model with `--servers default`, so a task for it never lands on the laptop.
+- **OpenCode with a free model:** `cfo agent install opencode --on lab1`, then `cfo lane add deepseek --agent opencode
+  --takes medium --slots 2 --servers lab1`. It uses DeepSeek V4.1 Flash through OpenCode Zen: no account or key. It is an
+  api lane: the code goes to OpenCode and its provider, which state zero retention and no training on it (their
+  [terms](https://opencode.ai/v2/docs/console/models/), checked 2026-12-18). It is free "for a limited time", with a daily
+  limit that is not published; when it runs out, `cfo wait` says so and the task must be run again on another lane. The free
+  models only work inside OpenCode v2. `--auto` runs commands without a sandbox: prefer a server to your own machine.
+  `--model provider/model` uses any other model OpenCode has.
+- **Sizes:** `--takes small|medium|large` is the largest task a lane is trusted with (default `large`). A spec with a
+  `Size:` line goes to the lightest lane that takes it, so strong lanes stay free for large tasks. `--lane` overrides it.
 - `cfo secret NAME` stores a key on every server of the setup (or `--on <alias>`).

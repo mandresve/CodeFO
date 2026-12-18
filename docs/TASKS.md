@@ -6,6 +6,10 @@ spec more than anything else.
 
 ## Size
 
+Each spec says its size on a line of its own, `Size: small`, `medium` or `large`. CodeFO places it on the lightest lane
+whose `--takes` allows it (the table is in [CLAUDE.md](../CLAUDE.md#use-every-resource)). Without the line any lane may
+take it, in the order of `LANES`.
+
 - One feature or fix, about 150 changed lines plus tests, at most about 10 files of context.
 - If it needs more, split it, for example: the data and simulation first, then the UI, then the polish.
 - A task should take the model 10–40 minutes. If it takes longer, the spec left it exploring.

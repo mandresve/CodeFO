@@ -1,9 +1,13 @@
 # Task `<task-id>`: <one line: what the player/user gets>
 
 <!-- Copy to .codefo/tasks/<task-id>.md, fill in, commit, then `cfo run <task-id>`.
-     Size: one feature or fix, ≤ ~150 changed lines plus tests, ≤ ~10 files of context. -->
+     One feature or fix per task. -->
 
 <!-- Needs other tasks merged first? Add a line "Depends on: <id> <id>". Without it the task is independent. -->
+
+<!-- Size picks the lane: small (≤ ~80 lines, 1–3 files, one pattern to copy), medium (≤ ~300 with tests, ≤ ~10 files),
+     large (several parts that must fit together). Larger than that, or not specified yet: split it. docs/TASKS.md -->
+Size: medium
 
 **Context budget:** read each file once, only the line ranges named here (`sed -n`); keep notes in your todo list.
 Patterns to copy: <a commit or file that already does something similar: `git show <hash> --stat`>.

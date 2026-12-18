@@ -18,6 +18,7 @@ with a pure simulation library and doctest tests.
 | 12-16 | speculative decoding | `--spec-type draft-mtp,ngram-mod`: 49.6 → 135–153 tokens/s (`cfo server bench`); answers identical but for near ties (braces or not). The next task, 77 lines, took 7 minutes. |
 | 12-16 | Gemini free tier | 20 requests a day per model; a task needs 50–100. An API lane needs a paid key. |
 | 12-16 | Codex as crew | Its `workspace-write` sandbox keeps `.git` read-only even in an added folder: the agent fixed and gated but could not commit. **Fix:** `COMMIT=cfo`, CodeFO commits and pushes when it ends. |
+| 12-18 | OpenCode + free DeepSeek V4.1 Flash | Five small Python tasks on a toy project, all through the gate on the first run: 42–282 lines, 27–54 s, 9–16 requests each. Hidden tests found one spec miss (a lone `\r` in a CSV name) and one unsafe half-done state the spec did not forbid: review all-or-nothing code. No daily limit met in 71 requests. |
 
 **Time vs. tokens.** For a 300-line task the model needs about 35 minutes. The coordinator adds about 15 minutes for the
 spec and 10–15 for the review and integration. Writing the same code directly would take the coordinator an

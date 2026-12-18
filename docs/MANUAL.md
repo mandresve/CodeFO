@@ -113,6 +113,11 @@ The model listens on the server's localhost only, so nothing on the network can 
 
 ## 3. Install on your machine
 
+**The short way:** get CodeFO (3.1), then run `~/CodeFO/bin/cfo start` in your project's folder. It asks where agents run
+(this machine, a server, or both), installs the SSH key with you, offers the crew it finds, and prepares the project,
+with git if it has none. Enter accepts each proposal, and you can run it again at any time. Without a terminal:
+`cfo start --yes --local --server you@server --crew 'opencode'`. The steps below do the same by hand.
+
 ### 3.1 Get CodeFO
 ```sh
 git clone https://github.com/mandresve/CodeFO.git ~/CodeFO
@@ -137,7 +142,7 @@ A healthy `cfo doctor`:
 ```
 ssh: ok
 model scripts: ok
-agent CLI (Kilo): ok
+agent CLIs: kilo
 cpus: 32  memory: 46 GB free
 NVIDIA GeForce RTX 4090, 21581 MiB, 24564 MiB
 model: answering on :8080
@@ -151,7 +156,19 @@ After this, Claude Code knows CodeFO in every project. Say "use CodeFO for this"
 
 ## 4. Your first project
 
-Any git repository works. CodeFO adds a few small files to it.
+Any folder works. CodeFO stands on git (a branch per agent, the gate, the merge), so `cfo init` first puts that in order:
+
+| What it finds | What it does |
+|---|---|
+| No git, or a repository without commits | offers to set it up: `main`, a `.gitignore`, a first commit |
+| Secrets, files over 50 MB, repositories inside | leaves them out of that commit and tells you which; nothing is deleted |
+| Work in progress | never commits it; only CodeFO's own files go in |
+| Another main branch, a test command | finds them and writes `MAIN` and `TEST` |
+| The same project name on the server | gives this one its own name |
+
+Every other project command (`cfo run`, `cfo sync`…) makes the same offer when git or the setup is missing. `cfo init --yes`
+takes the proposals without asking; `--test`, `--main` and `--lanes` set them. A lane that sends code to a provider is
+only accepted with your yes, or with `--lanes`.
 
 ```sh
 cd ~/code/my-project
@@ -175,7 +192,7 @@ TEST='cargo test --quiet -j "$JOBS"'                                            
 ```
 `$WORK` is a scratch folder on the server, and `$JOBS` is the server's core count.
 
-Commit the files, then sync:
+If you did not let `cfo init` commit and sync, do it now:
 ```sh
 git add .codefo AGENTS.md && git commit -m "Add CodeFO"
 cfo sync            # pushes main to the server's private copy
@@ -307,6 +324,9 @@ captain uses the same commands.
 | `no branch agent/<task>` on fetch | The agent didn't push. Read `cfo log <task>`; often the gate failed and it gave up |
 | `GATE: FAIL protected paths` | The agent touched a path in `PROTECTED`. Review it; never merge it without understanding why |
 | Tests pass on your machine but fail on the server | A toolchain difference. Set `SETUP` in `.codefo/config`, or make the gate run a server-safe subset |
+| `This folder is not under git yet` | Run `cfo init` and accept, or `cfo init --yes` |
+| `task X is large and no lane here takes that` | Split it, or allow a stronger lane in `LANES` |
+| `the provider's limit ran out` | A free or metered lane is out of quota: run the task again with `--lane` |
 | `cfo: command not found` | The link isn't on `PATH`. Run `ln -s <CodeFO>/bin/cfo ~/.local/bin/cfo` |
 
 ## 9. Uninstall

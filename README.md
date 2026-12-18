@@ -88,21 +88,20 @@ flowchart LR
 
 ```sh
 # 1. Install on your machine
-git clone https://github.com/mandresve/CodeFO.git && cd CodeFO
-ln -s "$PWD/bin/cfo" ~/.local/bin/cfo        # any folder on your PATH
-cfo setup you@your-server                    # makes an SSH key + ~/.config/codefo/config
-ssh-copy-id -i ~/.ssh/id_ed25519_codefo.pub you@your-server   # once (the password is never stored)
-cfo server install && cfo doctor             # model scripts on the server, then a health check
-cfo install-skill                            # optional: the /codefo skill for Claude Code
+git clone https://github.com/mandresve/CodeFO.git ~/CodeFO
+cd ~/code/my-project                         # any folder, even one without git
+~/CodeFO/bin/cfo start                       # guided: where agents run, the crew, the skill, and this project
 
-# 2. Use it in any git project
-cd ~/code/my-project
-cfo init                                     # .codefo/config + gate + AGENTS.md + task template
+# 2. Delegate
 cp .codefo/tasks/TEMPLATE.md .codefo/tasks/add-search.md   # write the spec, commit it
 cfo run add-search                           # the server starts coding; your terminal is free
 cfo wait add-search && cfo fetch add-search  # report, gate result, diff summary
 cfo merge add-search                         # review, run your full checks, commit, push
 ```
+
+`cfo start` needs no GPU and no account: it can set up this machine with a free model. It explains each step, asks before
+any code goes to a provider, and can be run again to add servers or crew. In another project, `cfo init` is enough:
+with no git it offers to set it up, leaving secrets and huge files out.
 
 ## 📊 Measured, not promised
 
@@ -154,21 +153,34 @@ cfo lane add haiku --agent claude --model haiku --servers mac
   with edits accepted and shell allowed, without a sandbox.
 - `--servers` pins a lane: keep the server's model off your laptop, and Codex where it is logged in.
 
+```sh
+# OpenCode with its free DeepSeek model: no account, a daily limit, the code goes to its provider
+cfo agent install opencode --on default
+cfo lane add deepseek --agent opencode --takes medium --slots 2 --servers default
+```
+
+**The right lane for each task.** A spec says `Size: small`, `medium` or `large`, a lane says the largest it `--takes`,
+and each task goes to the lightest lane that can do it. `cfo plan` shows the captain what is free, how each lane has
+done, what is ready to run and what would sit idle.
+
 ## 🧰 Commands
 
 | | Command | What it does |
 |---|---|---|
+| **First** | `cfo start` | Guided setup: servers, crew, skill, project; `--yes --local --server --crew` without questions |
 | **Machine** | `cfo setup user@host [key]` | Save the server and an SSH key (created if missing) |
 | | `cfo doctor` | Check ssh, scripts, agent CLI, CPUs, GPU and model |
 | | `cfo server install\|up\|down\|status` | Model scripts on the server; start, stop and inspect the model |
 | | `cfo server bench` | Fixed speed check of the model (tokens/s, draft acceptance), to compare settings |
 | | `cfo server tunnel [port]` | The model's OpenAI API on your machine, for editors and scripts |
+| | `cfo agent install opencode [--on alias]` | OpenCode in CodeFO's own folder, hash checked, no root |
 | | `cfo install-skill` | Link the `/codefo` skill into Claude Code |
 | **Servers** | `cfo server add <alias> user@host [--gpus N]` | Register another server (one model instance per GPU) |
 | | `cfo servers` | Probe every server at once: CPUs, load, memory, GPUs, model, agents |
 | | `cfo setups new <name> --servers 'a b'` · `cfo use <name>` | A project's named setup (committed), and the active one |
-| **Project** | `cfo init [name]` | Add `.codefo/` (config, gate, tasks) and an `AGENTS.md` |
+| **Project** | `cfo init [name] [--yes]` | Prepare any folder: git if missing, `.codefo/` (config, gate, tasks), `AGENTS.md`, sync |
 | | `cfo sync` · `cfo gate` | Push `main` to the server · run the gate locally |
+| **Plan** | `cfo plan` | Free slots, each lane's record, farm CPUs, the specs ready to run, idle slots |
 | **Agent** | `cfo run <task> [file] [--on alias]` | Start an agent on the server with a free slot |
 | | `cfo queue <task>...` | Start each task as soon as a slot frees up (background) |
 | | `cfo queue <task>...` | Start each as slots free; a spec line `Depends on: <id>` holds it until that task is merged (independent tasks run in parallel) |
@@ -176,7 +188,7 @@ cfo lane add haiku --agent claude --model haiku --servers mac
 | | `cfo fetch <task>` · `cfo merge <task>` · `cfo stop` | Bring the branch and report, stage the merge, stop the agent |
 | **CPUs** | `cfo farm [--ref R] [--on alias] -- <cmd>` | One command on all cores of the least loaded server, in a fresh checkout |
 | | `cfo farm --sweep N [-j J] -- <cmd {i}>` | N runs split over every server's CPUs; failures counted; `cfo farm-get <id>` copies the logs |
-| **Lanes** | `cfo lanes` · `cfo lane add <name> [--agent kilo\|codex\|claude] [--oss ollama\|lmstudio] …` | The crew: occupancy per lane; add or remove one |
+| **Lanes** | `cfo lanes` · `cfo lane add <name> [--agent kilo\|codex\|claude\|opencode] [--takes size] [--oss ollama\|lmstudio] …` | The crew: occupancy per lane; add or remove one |
 | | `cfo secret NAME` | Store an API key on the servers only (stdin, mode 600) |
 | **History** | `cfo ledger` | Every task with its duration and size |
 
@@ -191,7 +203,7 @@ The reference setup is what CodeFO is polished on first. Every part of it can be
 | Server OS | Rocky Linux 8 | Any Linux with git, ssh and a POSIX shell; `HOST=local` for a single machine |
 | Model server | llama.cpp with speculative decoding, managed by CodeFO | Ollama, vLLM, LM Studio or any OpenAI-compatible server (`--managed no`) |
 | Model | Qwen3.8-27B Q4_K_XL, 128k context, ~150 tokens/s | Any coding model that fits your GPU (see the [manual](docs/MANUAL.md#choosing-a-model)) |
-| Agent CLI | Kilo CLI | Codex, Claude Code (presets), or any CLI that runs unattended from one prompt (`--cmd`) |
+| Agent CLI | Kilo CLI | Codex, Claude Code, OpenCode (presets), or any CLI that runs unattended from one prompt (`--cmd`) |
 | Tests | Your project's commands | Anything a shell can run; the gate contract is one line: `GATE: PASS` |
 
 ## 📚 Documentation
@@ -216,7 +228,8 @@ The reference setup is what CodeFO is polished on first. Every part of it can be
 | `templates/` | Per-project config, gate, `AGENTS.md`, task template and the agent's prompt |
 | `server/` | llama.cpp scripts (`llm/`), the Kilo config example, Rocky 8 setup |
 | `docs/` | Manual, guides, lessons, media |
-| `tests/test_cfo.sh` | End-to-end test: a throwaway "server" and a fake agent run the full loop, lanes and presets (41 checks) |
+| `tests/test_cfo.sh` | End-to-end test: a throwaway "server" and a fake agent run the full loop, lanes and presets (51 checks) |
+| `tests/test_start.sh` | First contact: folders without git or in disorder, the guided setup, OpenCode, sizes, plan (51 checks) |
 | `tests/test_multi.sh` | Several fake servers: setups, scheduling, queue, distributed farm, per-GPU instances, unmanaged models (56 checks) |
 
 ## 🛣️ Roadmap
@@ -228,6 +241,8 @@ The reference setup is what CodeFO is polished on first. Every part of it can be
 - [x] Several GPUs and servers: one agent per slot, farm sweeps over every server
 - [x] Lanes: API models, and a crew on the captain's machine (Codex, Claude Code, Ollama, LM Studio)
 - [x] Speculative decoding for the managed model, with `cfo server bench`
+- [x] Guided setup, projects without git, and a free model to start with
+- [x] Tasks placed by size, and `cfo plan`
 - [ ] Optional farm backends (GNU parallel, Slurm)
 - [ ] Ledger reports: time and size per task, success rate per model
 - [ ] Ready-made gates for common stacks (Make, CMake, npm, cargo, pytest)

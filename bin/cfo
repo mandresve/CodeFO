@@ -35,14 +35,20 @@ AGENT_CMD='~/.kilo/bin/kilo run --auto --title "$CFO_TITLE" ${CFO_MODEL:+-m "$CF
 # - codex: Codex CLI in its workspace-write sandbox, the project folder writable; a cloud model, or with --oss a
 #   model served on that machine by Ollama or LM Studio.
 # - claude: Claude Code in print mode; edits accepted, shell allowed (no sandbox: give it a trusted machine).
+# - opencode: OpenCode v2 with its free DeepSeek model unless the lane names another; no account needed, a daily limit
+#   set by the provider, free "for a limited time". --auto accepts edits and shell (no sandbox).
+OPENCODE_MODEL='opencode/deepseek-v4.1-flash-free'
 preset_cmd() {   # preset_cmd NAME [oss-provider]
   case "$1" in
     kilo) printf '%s' '~/.kilo/bin/kilo run --auto --title "$CFO_TITLE" ${CFO_MODEL:+-m "$CFO_MODEL"} "$CFO_PROMPT"' ;;
     codex) printf '%s' "codex exec --sandbox workspace-write --add-dir \"\$CFO_PROJECT_DIR\" --skip-git-repo-check --ephemeral${2:+ --oss --local-provider $2}"' ${CFO_MODEL:+-m "$CFO_MODEL"} "$CFO_PROMPT"' ;;
     claude) printf '%s' 'claude -p "$CFO_PROMPT" --permission-mode acceptEdits --allowedTools "Bash,Read,Edit,Write,Glob,Grep" ${CFO_MODEL:+--model "$CFO_MODEL"} --add-dir "$CFO_PROJECT_DIR"' ;;
+    opencode) printf '%s' 'opencode run --standalone --auto --title "$CFO_TITLE" ${CFO_MODEL:+-m "$CFO_MODEL"} "$CFO_PROMPT"' ;;
     *) return 1 ;;
   esac
 }
+# PATH for the agent CLIs, expanded by the server's shell: a command over ssh does not read the user's profile.
+agent_path() { printf '"$HOME/%s/opencode/bin:$PATH:$HOME/.local/bin:$HOME/.kilo/bin:$HOME/.opencode/bin:%s"' "$REMOTE_ROOT" "${CFO_SYSTEM_BIN:-/opt/homebrew/bin:/usr/local/bin}"; }
 # Who the agent's commits are by (author and committer), whatever git config the server or the agent CLI has.
 AGENT_NAME='CodeFO'
 AGENT_EMAIL='codefo@noreply.invalid'
@@ -53,6 +59,26 @@ S_ALIAS=""; S_SLOTS=""; S_INSTANCES=1; S_ROLES=""; REMOTE_NAME=codefo; NAME=""
 die() { printf 'cfo: %s\n' "$*" >&2; exit 1; }
 say() { printf '%s\n' "$*"; }
 warn() { printf 'cfo: warn: %s\n' "$*" >&2; }
+
+# ---- questions: only to a person at a terminal. Scripts and AI agents get --yes (defaults) or a clear message.
+YES=0; WIZARD=0
+interactive() {
+  [ "$YES" = 0 ] || return 1
+  case "${CFO_INTERACTIVE:-}" in yes) return 0 ;; no) return 1 ;; esac
+  [ -t 0 ] && [ -t 1 ]
+}
+ask() {   # ask QUESTION [DEFAULT] — the answer in ANS; the default without a person
+  ANS=${2:-}; interactive || return 0
+  printf '%s%s: ' "$1" "${2:+ [$2]}"; read -r reply || { say ""; die "cancelled; run the command again to go on from here"; }
+  [ -z "$reply" ] || ANS=$reply
+}
+yesno() {   # yesno QUESTION y|n — the second argument is the default
+  while :; do ask "$1 (y/n)" "$2"; case "$ANS" in [Yy]*) return 0 ;; [Nn]*) return 1 ;; esac; say "please answer y or n"; done
+}
+set_conf() {   # set_conf FILE KEY VALUE — set KEY='VALUE' in a settings file, keeping everything else
+  V=$(q "$3") K=$2 awk 'index($0, ENVIRON["K"] "=") == 1 { if (!d) print ENVIRON["K"] "=" ENVIRON["V"]; d = 1; next } { print }
+    END { if (!d) print ENVIRON["K"] "=" ENVIRON["V"] }' "$1" > "$1.new" && cat "$1.new" > "$1" && rm -f "$1.new"
+}
 
 # ---- transport: everything remote goes through rsh/rcp, so HOST=local runs the same flow on this machine ----
 # One SSH connection per server is reused (ControlMaster) by the many short calls cfo makes; CFO_SSH_MUX=no turns
@@ -158,9 +184,85 @@ local_cap() {   # slots of a local-model lane on the current server
 
 # ---- project and setup ----
 project_root() { git rev-parse --show-toplevel 2>/dev/null || die "not inside a git repository"; }
+in_git() {   # a home folder under git (dotfiles) does not make every folder in it a project
+  top=$(git rev-parse --show-toplevel 2>/dev/null) || return 1
+  [ "$top" != "$(cd "$HOME" && pwd -P)" ] || [ "$top" = "$(pwd -P)" ]
+}
+# CodeFO stands on git: each agent has its own branch, the gate compares it with main, nothing lands without a merge.
+# So any project command run where git is missing offers to set it up (or says how, when nobody can answer).
+ensure_git() {
+  command -v git >/dev/null 2>&1 || die "git is missing. macOS: xcode-select --install; Debian/Ubuntu: sudo apt install git; Fedora/Rocky: sudo dnf install git"
+  if in_git; then git rev-parse -q --verify HEAD >/dev/null 2>&1 && return 0; what="This repository has no commits yet."
+  else
+    [ ! -e .git ] || die "there is a .git here but git cannot use it: $(git status 2>&1 | head -1)"
+    here=$(pwd -P); h=$(cd "$HOME" && pwd -P)
+    case "$h/" in "${here%/}/"*) die "this is not a project folder ($here): go to your project's folder first" ;; esac
+    case "$here" in "$h/Desktop"|"$h/Documents"|"$h/Downloads") die "$here holds more than one project: go to your project's folder first" ;; esac
+    what="This folder is not under git yet: $here"
+  fi
+  if [ "$YES" = 0 ] && ! interactive; then die "$what CodeFO needs git (a branch per agent, the gate, the merge). Set it up with: cfo init --yes"; fi
+  say "$what"
+  say "CodeFO works through git: each agent gets its own branch, the gate checks it against main, and nothing reaches main"
+  say "until you merge it. I can set it up: a repository, a .gitignore and a first commit. Your files are not changed."
+  yesno "Set up git here now?" y || die "nothing changed. CodeFO needs git: run 'cfo init' when you are ready"
+  git_start
+}
+commit_as() {   # commit_as ARGS... — git commit, with an identity even where none is set
+  if [ -z "$(git config user.name)" ] || [ -z "$(git config user.email)" ]; then
+    if interactive; then
+      say "Git signs each commit with a name and an email (saved for this project only)."
+      ask "Your name" "$(git config user.name || id -un)"; git config user.name "$ANS"
+      ask "Your email" "$(git config user.email || echo "$(id -un)@localhost")"; git config user.email "$ANS"
+    else
+      warn "git has no user.name/user.email: committing as $AGENT_NAME (set yours with git config)"
+      git -c user.name="$AGENT_NAME" -c user.email="$AGENT_EMAIL" commit "$@"; return
+    fi
+  fi
+  git commit "$@"
+}
+IGNORES='.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+id_rsa*
+id_ed25519*
+node_modules/
+.venv/
+venv/
+__pycache__/
+.pytest_cache/
+.DS_Store'
+SECRETS='-----BEGIN [A-Z ]*PRIVATE KEY-----|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{40}|sk-[A-Za-z0-9_-]{32}|AIza[0-9A-Za-z_-]{35}|xox[abpr]-[0-9A-Za-z-]{20}'
+ignore_file() {   # ignore_file PATH WHY — keep one path out of the first commit
+  printf '/%s\n' "$(printf %s "$1" | sed 's/[][\\*?! #]/\\&/g')" >> .gitignore
+  git rm -r -q --cached --ignore-unmatch -- "$1" >/dev/null 2>&1
+  say "  left out: $1 ($2)"
+}
+git_start() {   # the first commit of a folder that may be in any state
+  if ! in_git; then git init -q . && git symbolic-ref HEAD refs/heads/main || die "git init failed"; fi
+  cd "$(git rev-parse --show-toplevel)" || exit 1
+  [ ! -s .gitignore ] || [ -z "$(tail -c 1 .gitignore)" ] || echo >> .gitignore
+  grep -qx '# Added by CodeFO.*' .gitignore 2>/dev/null || echo '# Added by CodeFO: secrets, dependencies and caches stay out of git' >> .gitignore
+  printf '%s\n' "$IGNORES" | while read -r l; do grep -qxF -- "$l" .gitignore || printf '%s\n' "$l" >> .gitignore; done
+  # What must not go in: repositories of their own, files over 50 MB, and files with a key or a token inside.
+  git -c core.quotePath=false ls-files -o --exclude-standard | grep '/$' | while read -r f; do ignore_file "$f" "a git repository of its own"; done
+  find . -name .git -prune -o -type f -size +102400 -print | sed 's|^\./||' | while read -r f; do
+    git check-ignore -q -- "$f" || ignore_file "$f" "over 50 MB"; done
+  git -c core.quotePath=false grep --untracked -lIE -e "$SECRETS" 2>/dev/null | while read -r f; do
+    ignore_file "$f" "it seems to hold a key or a token: agents will not see this file"; done
+  git add -A || die "git add failed"
+  commit_as -q --allow-empty -m "First commit" || die "git commit failed (see above)"
+  say "git is ready: $(git ls-files | wc -l | tr -d ' ') file(s) in the first commit on $(git symbolic-ref --short HEAD)"
+}
 load_project() {
-  ROOT=$(project_root); cd "$ROOT" || exit 1
-  [ -f .codefo/config ] || die "this project has no .codefo/config: run 'cfo init'"
+  ensure_git; ROOT=$(project_root); cd "$ROOT" || exit 1
+  if [ ! -f .codefo/config ]; then
+    interactive || die "this project has no .codefo/config: run 'cfo init' (or 'cfo init --yes')"
+    yesno "This project does not use CodeFO yet. Set it up now?" y || die "run 'cfo init' when you are ready"
+    ( cmd_init ) || exit 1
+  fi
   NAME=""; MAIN=main; SETUP=":"; GATE="sh .codefo/gate.sh"; TEST="true"; PROTECTED='^(AGENTS\.md|CLAUDE\.md|\.codefo/)'
   CONTEXT_FILES="AGENTS.md"; LANES=local; USE=""
   . ./.codefo/config
@@ -184,7 +286,7 @@ load_setup() {
     inlist "$s" "$all" || die "setup '${SETUP_NAME:-(none)}': unknown server '$s' (cfo servers; cfo server add $s user@host)"
   done
   set -- $SERVERS
-  [ $# -gt 0 ] || die "no server configured: run 'cfo setup user@host' or 'cfo server add NAME user@host'"
+  [ $# -gt 0 ] || die "no server configured: run 'cfo start' (or 'cfo server add NAME user@host')"
   use_server "$1"
 }
 ensure_remote() {
@@ -256,7 +358,7 @@ server_add() {   # cfo server add ALIAS user@host|local [--key K] [--root DIR] [
 
 cmd_servers() {   # cfo servers — probe every registered server in parallel
   names=$(server_names | tr '\n' ' ')
-  [ -n "$(printf %s "$names" | tr -d ' ')" ] || { say "no servers: cfo setup user@host, or cfo server add NAME user@host"; return 0; }
+  [ -n "$(printf %s "$names" | tr -d ' ')" ] || { say "no servers: cfo start, or cfo server add NAME user@host"; return 0; }
   probe_servers $names
   for s in $names; do
     use_server "$s"
@@ -317,14 +419,14 @@ cmd_doctor() {
   ok=0
   say "CodeFO $CFO_VERSION at $CFO_HOME"
   names=$(server_names | tr '\n' ' ')
-  [ -n "$(printf %s "$names" | tr -d ' ')" ] || { say "FAIL no server: cfo setup user@host (or cfo server add NAME user@host)"; return 1; }
+  [ -n "$(printf %s "$names" | tr -d ' ')" ] || { say "FAIL no server: cfo start (or cfo server add NAME user@host)"; return 1; }
   for s in $names; do
     use_server "$s"; say "== server $s: $HOST (key $KEY)"
     if [ "$HOST" != local ] && [ ! -f "$KEY" ]; then say "FAIL key $KEY missing"; ok=1; fi
     if rsh true 2>/dev/null; then say "ssh: ok"; else say "FAIL ssh: cannot log in with the key (ssh-copy-id -i $KEY.pub $HOST)"; ok=1; continue; fi
     if [ "$LLM_MANAGED" = yes ]; then rsh "test -x $REMOTE_ROOT/llm/start.sh" && say "model scripts: ok" || { [ "$HOST" = local ] || { say "FAIL model scripts: cfo server install --on $s"; ok=1; }; }
     else say "model server: yours (LLM_MANAGED=no)"; fi
-    rsh "test -x ~/.kilo/bin/kilo || command -v kilo >/dev/null" && say "agent CLI (Kilo): ok" || say "warn: Kilo CLI not found on $s (docs/SERVER.md)"
+    a=$(agents_on); if [ -n "$a" ]; then say "agent CLIs: $a"; else say "warn: no agent CLI on $s (cfo start, or cfo agent install opencode --on $s)"; fi
     rsh "printf 'cpus: %s  memory: %s GB free\n' \$(getconf _NPROCESSORS_ONLN) \$(free -g 2>/dev/null | awk '/Mem/{print \$7}')"
     rsh "command -v nvidia-smi >/dev/null && nvidia-smi --query-gpu=name,memory.used,memory.total --format=csv,noheader || echo 'gpu: none'"
     k=0; while [ $k -lt "$S_INSTANCES" ]; do p=$((LLM_PORT + k))
@@ -332,30 +434,264 @@ cmd_doctor() {
       k=$((k + 1)); done
   done
   if git rev-parse --show-toplevel >/dev/null 2>&1; then
-    if [ -f "$(git rev-parse --show-toplevel)/.codefo/config" ]; then say "project: $(sed -n 's/^NAME=//p' "$(git rev-parse --show-toplevel)/.codefo/config")"; else say "project: not initialised (cfo init)"; fi
-  fi
+    if [ -f "$(git rev-parse --show-toplevel)/.codefo/config" ]; then say "project: $(sed -n "s/^NAME='*\([A-Za-z0-9._-]*\).*/\1/p" "$(git rev-parse --show-toplevel)/.codefo/config")"; else say "project: not initialised (cfo init)"; fi
+  else say "project: this folder is not under git (cfo init sets up both)"; fi
   return $ok
 }
 
 # ---- commands: project ----
-cmd_init() {   # cfo init [name]
-  ROOT=$(project_root); cd "$ROOT" || exit 1
-  name=${1:-$(basename "$ROOT" | tr -c 'A-Za-z0-9._\n-' '-')}
-  mkdir -p .codefo/tasks .codefo/setups
+detect_main() {   # the branch agents start from: the remote's default, main, master, or the current one
+  for b in "$(git symbolic-ref -q --short refs/remotes/origin/HEAD | sed 's|^origin/||')" main master "$(git symbolic-ref -q --short HEAD)"; do
+    [ -n "$b" ] && git show-ref -q --verify "refs/heads/$b" && { printf '%s' "$b"; return 0; }; done
+  printf main
+}
+detect_test() {   # the project's test command, from the files it has; nothing when it cannot tell
+  if grep -qs '^test:' Makefile makefile; then echo 'make test'
+  elif [ -f package.json ] && grep -q '"test" *:' package.json && ! grep -q 'no test specified' package.json; then
+    if [ -f pnpm-lock.yaml ]; then echo 'pnpm install --frozen-lockfile --silent && pnpm test'
+    elif [ -f yarn.lock ]; then echo 'yarn install --silent && yarn test'
+    elif [ -f package-lock.json ]; then echo 'npm ci --silent && npm test --silent'
+    else echo 'npm install --silent --no-package-lock && npm test --silent'; fi
+  elif [ -f Cargo.toml ]; then echo 'cargo test --quiet'
+  elif [ -f go.mod ]; then echo 'go test ./...'
+  elif [ -f pytest.ini ] || [ -f conftest.py ] || [ -f tests/conftest.py ] || grep -qs pytest pyproject.toml setup.cfg tox.ini requirements*.txt; then echo 'python3 -m pytest -q'
+  elif ls tests/test*.py >/dev/null 2>&1; then echo 'python3 -m unittest discover -s tests'
+  elif [ -f gradlew ]; then echo 'sh ./gradlew test --quiet'
+  elif [ -f pom.xml ]; then echo 'mvn -q test'
+  elif [ -f mix.exs ]; then echo 'mix test'
+  elif [ -f Package.swift ]; then echo 'swift test --quiet'
+  elif ls ./*.sln ./*.csproj >/dev/null 2>&1; then echo 'dotnet test --nologo -v q'
+  elif [ -f Gemfile ] && [ -d spec ]; then echo 'bundle exec rspec'
+  fi
+}
+choose_lanes() {   # the lanes this project accepts. A lane that sends code to a provider needs a yes for each project
+  picked=""
+  for l in $(lane_names); do
+    load_lane "$l"
+    if [ "$L_KIND" = local ] || inlist "$l" "$LANES_OK"; then picked="$picked $l"
+    elif interactive; then
+      if [ "$WIZARD" = 1 ]; then d=y; else d=n; fi
+      yesno "Lane '$l' ($L_AGENT, ${L_MODEL:-its default model}) sends this project's code to its provider. Accept it here?" $d && picked="$picked $l"
+    fi
+  done
+  picked=${picked# }; printf '%s' "${picked:-local}" > "$CONF_DIR/lanes.pick"
+}
+LANES_OK=""
+clean_name() { printf '%s' "$1" | LC_ALL=C tr -cs 'A-Za-z0-9._-' '-' | sed 's/^[-.]*//;s/-*$//'; }
+cmd_init() {   # cfo init [name] [--yes] [--test CMD] [--main BRANCH] [--lanes 'a b'] — any folder: git, settings, servers
+  name=""; testcmd=""; main=""; lanes=""
+  while [ $# -gt 0 ]; do case "$1" in --yes|-y) YES=1; shift ;; --test) testcmd=${2:?--test CMD}; shift 2 ;;
+    --main) main=${2:?--main BRANCH}; shift 2 ;; --lanes) lanes=${2:?--lanes LIST}; shift 2 ;;
+    -*) die "unknown option $1" ;; *) name=$1; shift ;; esac; done
+  for l in $lanes; do valid_id name "$l"; done
+  ensure_git
+  if [ -z "$(server_names)" ] && interactive && [ "$WIZARD" = 0 ]; then
+    yesno "CodeFO has no place to run agents yet. Set that up first?" y && { WIZARD=1; start_machine; }
+  fi
+  ROOT=$(project_root); cd "$ROOT" || exit 1; mkdir -p "$CONF_DIR"
+  given=$name; name=$(clean_name "${name:-$(basename "$ROOT")}"); name=${name:-project}
+  mkdir -p .codefo/tasks .codefo/setups; fresh=0
   if [ ! -f .codefo/config ]; then
-    sed "s/^NAME=.*/NAME=$name/" "$CFO_HOME/templates/project.config" > .codefo/config
-    say "wrote .codefo/config (set TEST, SETUP and PROTECTED for this project)"
+    fresh=1; main=${main:-$(detect_main)}; found=$(detect_test)
+    git check-ref-format --branch "$main" >/dev/null 2>&1 || die "invalid branch '$main'"
+    if [ -z "$testcmd" ]; then
+      interactive && say "Agents and the gate run the project's tests on every task.${found:+ The files here suggest one:}"
+      ask "Test command (empty: none yet)" "$found"; testcmd=$ANS
+    fi
+    if [ -z "$lanes" ]; then choose_lanes; lanes=$(cat "$CONF_DIR/lanes.pick"); rm -f "$CONF_DIR/lanes.pick"; fi
+    cp "$CFO_HOME/templates/project.config" .codefo/config
+    set_conf .codefo/config NAME "$name"; set_conf .codefo/config LANES "$lanes"
+    [ "$main" = main ] || set_conf .codefo/config MAIN "$main"
+    if [ -n "$testcmd" ]; then set_conf .codefo/config TEST "$testcmd"; say "tests: $testcmd"
+    elif interactive; then set_conf .codefo/config TEST "echo 'no tests yet'"
+      warn "no tests yet: the gate only checks the branch and the protected paths. Set TEST in .codefo/config soon"
+    else warn "no test command found: the gate fails until you set TEST in .codefo/config (or cfo init --test CMD)"; fi
+    say "wrote .codefo/config (project $name, branch $main, lanes: $lanes)"
   fi
   [ -f .codefo/gate.sh ] || { cp "$CFO_HOME/templates/gate.sh" .codefo/gate.sh; say "wrote .codefo/gate.sh"; }
-  [ -f AGENTS.md ] || { cp "$CFO_HOME/templates/AGENTS.md" AGENTS.md; say "wrote AGENTS.md (fill in the project part)"; }
+  if [ ! -f AGENTS.md ]; then cp "$CFO_HOME/templates/AGENTS.md" AGENTS.md
+    [ -z "$testcmd" ] || printf '\n- Tests: `%s`\n' "$testcmd" >> AGENTS.md
+    say "wrote AGENTS.md (fill in the project part)"; fi
   [ -f .codefo/tasks/TEMPLATE.md ] || cp "$CFO_HOME/templates/task.md" .codefo/tasks/TEMPLATE.md
-  load_project
-  for s in $SERVERS; do
-    use_server "$s"
-    rsh "set -e; mkdir -p $PDIR/work; [ -d $PDIR/origin.git ] || git init -q --bare $PDIR/origin.git; git -C $PDIR/origin.git symbolic-ref HEAD refs/heads/$MAIN" || die "cannot prepare $s"
-    ensure_remote
+  up=""
+  if [ -n "$(server_names)" ]; then
+    load_project; probe_servers $SERVERS
+    for s in $SERVERS; do
+      [ "$(fact "$s" state)" = up ] || { warn "$s does not answer: run 'cfo sync' when it is back"; continue; }
+      use_server "$s"; up="$up $s"
+      rsh "command -v git >/dev/null" || die "git is missing on $s: install it there, then run cfo init again"
+      # Another project may have this name on that server: never mix two histories in one repository.
+      other=$(rsh "git -C $PDIR/origin.git rev-parse -q --verify 'refs/heads/$MAIN' 2>/dev/null")
+      if [ $fresh = 1 ] && [ -n "$other" ] && ! git cat-file -e "$other" 2>/dev/null; then
+        [ -z "$given" ] || die "$s already has another project called '$NAME': set a different NAME in .codefo/config and run cfo init again"
+        set_conf .codefo/config NAME "$name-$(git rev-list --max-parents=0 HEAD | tail -1 | cut -c1-6)"
+        load_project; use_server "$s"; say "$s already has another project '$name': this one is '$NAME'"
+      fi
+    done
+    for s in $up; do use_server "$s"
+      rsh "set -e; mkdir -p $PDIR/work; [ -d $PDIR/origin.git ] || git init -q --bare $PDIR/origin.git; git -C $PDIR/origin.git symbolic-ref HEAD refs/heads/$MAIN" || die "cannot prepare $s"
+      ensure_remote
+    done
+    [ -n "$up" ] || { say "project files are ready, but no server answers: cfo doctor"; init_commit; return 1; }
+    say "project '$NAME' ready on:$up"
+  fi
+  if init_commit && [ -n "$up" ]; then
+    for s in $up; do use_server "$s"; ( sync_server >/dev/null ) && say "synced with $s" || warn "could not sync with $s: cfo sync"; done
+  elif [ -z "$up" ]; then say "next: cfo start   (choose where agents run), then cfo sync"
+  else say "next: commit .codefo/ and AGENTS.md, then 'cfo sync'"; fi
+  n=$(git status --porcelain | wc -l | tr -d ' ')
+  [ "$n" = 0 ] || say "note: $n uncommitted change(s) here. Agents only see what is committed on $(sed -n "s/^MAIN='*\([A-Za-z0-9._/-]*\).*/\1/p" .codefo/config | tail -1)"
+}
+init_commit() {   # commit CodeFO's files, and only those, on MAIN; 1 when they are left for the user to commit
+  [ "$YES" = 1 ] || interactive || return 1
+  b=$(sed -n "s/^MAIN='*\([A-Za-z0-9._/-]*\).*/\1/p" .codefo/config | tail -1)
+  [ -n "$(git status --porcelain -- .codefo AGENTS.md)" ] || return 0
+  [ "$(git symbolic-ref -q --short HEAD)" = "$b" ] || { say "you are not on $b: commit .codefo/ and AGENTS.md there"; return 1; }
+  yesno "Commit CodeFO's files (.codefo/, AGENTS.md; nothing else)?" y || return 1
+  git add .codefo AGENTS.md && commit_as -q -m "Add CodeFO" -- .codefo AGENTS.md || { warn "could not commit CodeFO's files"; return 1; }
+  say "committed .codefo/ and AGENTS.md on $b"
+}
+
+# ---- guided setup: cfo start. Safe to run again: it shows what is there and only adds.
+agents_on() {   # the agent CLIs on the current server, as lanes will find them
+  rsh "PATH=$(agent_path); for a in kilo codex claude opencode; do command -v \$a >/dev/null 2>&1 && printf '%s ' \$a; done; true" 2>/dev/null | sed 's/ $//'
+}
+cmd_agent() {   # cfo agent install opencode [--on ALIAS]
+  [ "${1:-}" = install ] && [ "${2:-}" = opencode ] || die "usage: cfo agent install opencode [--on ALIAS]"
+  shift 2; on=""; [ "${1:-}" = --on ] && { on=${2:?--on ALIAS}; valid_id name "$on"; }
+  for s in ${on:-$(servers_here)}; do use_server "$s"; install_opencode || die "OpenCode was not installed on $s"; done
+}
+install_opencode() {
+  say "installing OpenCode on $S_ALIAS in ~/$REMOTE_ROOT/opencode (its own folder; no root, nothing else changes)"
+  rsh "mkdir -p $REMOTE_ROOT" && rcp "$CFO_HOME/server/setup/opencode.sh" "$REMOTE_ROOT/opencode.sh" &&
+    rsh "CFO_NPM_REGISTRY='${CFO_NPM_REGISTRY:-}' sh $REMOTE_ROOT/opencode.sh \"\$HOME/$REMOTE_ROOT/opencode\""
+}
+has_lane() {   # has_lane AGENT — a lane with this agent already covers the current server
+  for f in "$LANE_DIR"/*.conf; do [ -f "$f" ] || continue
+    ( load_lane "$(basename "$f" .conf)"; [ "$L_AGENT" = "$1" ] && { [ -z "$L_SERVERS" ] || inlist "$S_ALIAS" "$L_SERVERS"; } ) && return 0; done
+  return 1
+}
+new_lane() {   # new_lane NAME OPTIONS... — a lane on the current server, named NAME, or NAME-<server> when taken
+  ln=$1; shift; [ ! -f "$LANE_DIR/$ln.conf" ] || ln="$ln-$S_ALIAS"
+  ( cmd_lane add "$ln" "$@" --servers "$S_ALIAS" ) && LANES_OK="$LANES_OK $ln"
+}
+want() { if [ "$YES" = 1 ]; then inlist "$1" "$CREW"; else yesno "$2" "$3"; fi; }   # want AGENT QUESTION DEFAULT
+start_crew() {   # offer a lane for each agent CLI on the current server
+  probe_one "$S_ALIAS"; have=$(agents_on); gpu=$(fact "$S_ALIAS" gpu); any=0
+  say ""; say "On $S_ALIAS: agent CLIs: ${have:-none}; GPU: ${gpu:-none}"
+  for a in kilo codex claude opencode; do has_lane $a && { any=1; say "  $a already has a lane here"; }; done
+  if inlist kilo "$have" && [ -n "$gpu" ] && ! has_lane kilo; then
+    want kilo "  Kilo with this server's own model (private: the code stays on it)?" y && { new_lane local --agent kilo --local --takes medium; any=1; }
+  fi
+  if inlist codex "$have" && ! has_lane codex; then
+    want codex "  Codex, with your Codex account (sandboxed; the code goes to its provider)?" y && { new_lane codex --agent codex; any=1; }
+  fi
+  if inlist claude "$have" && ! has_lane claude; then
+    want claude "  Claude Code as crew, with your account (no sandbox; the code goes to its provider)?" n && { new_lane claude --agent claude; any=1; }
+  fi
+  if ! has_lane opencode; then
+    [ $any = 1 ] && d=n || d=y
+    if want opencode "  OpenCode with a free DeepSeek model (no account; a daily limit; no sandbox; the code goes to its provider)?" $d; then
+      if inlist opencode "$have" && rsh "PATH=$(agent_path); opencode --version" 2>/dev/null | grep -Eq '(^|[^0-9.])v?([2-9]|[1-9][0-9])\.[0-9]'; then ok=1
+      else install_opencode && ok=1 || { ok=0; warn "OpenCode was not installed on $S_ALIAS; try again with: cfo agent install opencode --on $S_ALIAS"; }; fi
+      [ $ok = 1 ] && { new_lane deepseek --agent opencode --takes medium; any=1; }
+    fi
+  fi
+  [ $any = 1 ] || say "  no crew on $S_ALIAS yet: install an agent CLI there and run 'cfo start' again (docs/SERVERS.md)"
+}
+start_remote() {   # start_remote USER@HOST — register a server, let the key in, install the scripts. Sets S_NEW
+  h=$1; S_NEW=""
+  while :; do
+    ask "Server (user@address)" "$h"; h=$ANS
+    case "$h" in ?*@?*) ;; *) interactive || die "the server is user@address, not '$h'"; say "it looks like user@address, for example ana@192.168.1.20"; h=""; continue ;; esac
+    d=$(printf '%s' "${h#*@}" | cut -d. -f1 | tr -c 'A-Za-z0-9_\n-' '-'); case "$d" in *[!0-9]*) ;; *) d=server ;; esac
+    i=1; b=$d; while [ -f "$SERVER_DIR/$d.conf" ]; do i=$((i + 1)); d="$b$i"; done
+    ask "A short name for it" "$d"; a=$ANS
+    [ ! -f "$SERVER_DIR/$a.conf" ] || { interactive || die "server $a exists"; say "there is already a server called $a"; continue; }
+    ask "SSH key (made now if it does not exist)" "$KEY"; k=$ANS
+    ( server_add "$a" "$h" --key "$k" ) && break
+    interactive || exit 1
   done
-  say "project '$NAME' ready on: $SERVERS; commit .codefo/ and AGENTS.md, then 'cfo sync'"
+  use_server "$a"; S_NEW=$a
+  if ! rsh true 2>/dev/null; then
+    if interactive && command -v ssh-copy-id >/dev/null 2>&1; then
+      say "The key must be installed on the server once. ssh asks for your password there; CodeFO never sees or stores it."
+      yesno "Install it now?" y && ssh-copy-id -i "$KEY.pub" "$HOST"
+    fi
+    rsh true 2>/dev/null || { warn "cannot log in to $HOST yet. Check the address, the network or VPN, and the key: ssh-copy-id -i $KEY.pub $HOST. Then: cfo start"; S_NEW=""; return 1; }
+  fi
+  say "connected to $HOST"
+  rsh "command -v git >/dev/null && command -v curl >/dev/null" || warn "install git and curl on $a: agents need them"
+  probe_one "$a"
+  if [ -n "$(fact "$a" gpu)" ]; then server_one install
+    [ "$(fact "$a" model)" -gt 0 ] || say "it has a GPU: to run your own model there, follow docs/MANUAL.md, part 2 (you can do it later)"; fi
+  return 0
+}
+start_machine() {   # this machine, the places where agents run, the crew, the captain
+  say ""; say "1. This machine"
+  for c in git ssh curl; do command -v $c >/dev/null 2>&1 || die "'$c' is missing on this machine: install it and run 'cfo start' again"; done
+  say "git, ssh and curl: ok"
+  mkdir -p "$CONF_DIR" "$SERVER_DIR"
+  if ! command -v cfo >/dev/null 2>&1 && [ ! -e "$HOME/.local/bin/cfo" ]; then
+    if yesno "Put the 'cfo' command in ~/.local/bin?" y; then
+      mkdir -p "$HOME/.local/bin" && ln -s "$CFO_HOME/bin/cfo" "$HOME/.local/bin/cfo" && say "linked ~/.local/bin/cfo"
+      case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) say "add this line to your shell profile (~/.zshrc or ~/.bashrc):  export PATH=\"\$HOME/.local/bin:\$PATH\"" ;; esac
+    fi
+  fi
+  say ""; say "2. Where agents work"
+  names=$(server_names | tr '\n' ' '); new=""; where=${START_WHERE:-}
+  if [ -n "$(printf %s "$names" | tr -d ' ')" ] && [ -z "$where" ]; then
+    say "already set up: $names"; new=$names
+    yesno "Add another server?" n && where=remote || where=none
+  fi
+  while [ -z "$where" ]; do
+    say "  1) this machine   2) a remote server, over ssh   3) both"
+    ask "Choose" 1
+    case "$ANS" in 1) where=local ;; 2) where=remote ;; 3) where=both ;; *) say "please answer 1, 2 or 3" ;; esac
+  done
+  case "$where" in remote|both)
+    while :; do
+      start_remote "${START_HOST:-}" && new="$new $S_NEW"; START_HOST=""
+      yesno "Add another server?" n || break
+    done ;; esac
+  case "$where" in local|both)
+    here=""; for s in $(server_names); do ( use_server "$s"; [ "$HOST" = local ] ) && here=$s; done
+    if [ -z "$here" ]; then here=here
+      if [ "$where" = both ]; then ( server_add here local --roles agent ) || exit 1   # farm jobs stay on the server
+      else ( server_add here local ) || exit 1; fi
+    fi
+    inlist "$here" "$new" || new="$new $here" ;; esac
+  say ""; say "3. The crew: who writes the code"
+  for s in $new; do use_server "$s"
+    if rsh true 2>/dev/null; then start_crew; else warn "$s does not answer: skipped (run 'cfo start' again when it is up)"; fi; done
+  say ""; say "4. The captain: who plans, delegates and reviews"
+  if [ -e "$HOME/.claude/skills/codefo" ]; then say "the /codefo skill is installed in Claude Code"
+  elif command -v claude >/dev/null 2>&1 || [ -d "$HOME/.claude" ]; then
+    yesno "Install the /codefo skill in Claude Code?" y && ( cmd_skill )
+  else say "any AI agent can be the captain: point it at $CFO_HOME/CLAUDE.md"; fi
+}
+cmd_start() {   # cfo start [--yes] [--local] [--server user@host] [--crew 'opencode codex'] — the guided setup
+  START_WHERE=""; START_HOST=""; CREW=""
+  while [ $# -gt 0 ]; do case "$1" in --yes|-y) YES=1; shift ;;
+    --local) [ -n "$START_WHERE" ] && START_WHERE=both || START_WHERE=local; shift ;;
+    --server) START_HOST=${2:?--server user@host}; [ -n "$START_WHERE" ] && START_WHERE=both || START_WHERE=remote; shift 2 ;;
+    --crew) CREW=${2:?--crew LIST}; shift 2 ;; *) die "usage: cfo start [--yes] [--local] [--server user@host] [--crew 'kilo codex claude opencode']" ;; esac; done
+  for a in $CREW; do case "$a" in kilo|codex|claude|opencode) ;; *) die "unknown agent '$a' (kilo, codex, claude, opencode)" ;; esac; done
+  [ "$YES" = 1 ] || interactive || die "cfo start asks questions: run it in a terminal, or use --yes with --local, --server and --crew"
+  WIZARD=1
+  say "CodeFO $CFO_VERSION: guided setup. Enter accepts the answer in [brackets]; Ctrl-C stops; run it again at any time."
+  start_machine
+  say ""; say "5. Your project"
+  h=$(cd "$HOME" && pwd -P); here=$(pwd -P)
+  case "$h/" in "${here%/}/"*) say "go to your project's folder and run: cfo init"; here="" ;; esac
+  [ "$here" != "$(cd "$CFO_HOME" && pwd -P)" ] || { say "this is CodeFO's own folder: go to your project's folder and run: cfo init"; here=""; }
+  if [ -n "$here" ]; then
+    if in_git && [ -f "$(git rev-parse --show-toplevel)/.codefo/config" ]; then say "this project already uses CodeFO"
+    elif yesno "Set up this folder as a project? ($here)" y; then cmd_init || true
+    else say "later, in your project's folder: cfo init"; fi
+  fi
+  say ""; say "Done. 'cfo doctor' checks everything, 'cfo plan' shows what is free and what to run next."
+  say "First task: copy .codefo/tasks/TEMPLATE.md, fill it in (docs/TASKS.md), commit it, then: cfo run <id>"
 }
 
 cmd_sync() { load_project; for s in $SERVERS; do use_server "$s"; sync_server | sed "s/^/server: ($s) /"; done; }
@@ -363,7 +699,7 @@ cmd_sync() { load_project; for s in $SERVERS; do use_server "$s"; sync_server | 
 cmd_setups() {   # cfo setups [new NAME [--servers 'a b'] [--lanes 'l1 l2'] [--farm 'a b']]
   [ "${1:-}" = new ] || { cmd_use; return; }
   name=${2:?usage: cfo setups new NAME [--servers 'a b'] [--lanes 'local'] [--farm 'a b']}; shift 2; valid_id name "$name"
-  ROOT=$(project_root); cd "$ROOT" || exit 1; [ -f .codefo/config ] || die "run 'cfo init' first"
+  ensure_git; ROOT=$(project_root); cd "$ROOT" || exit 1; [ -f .codefo/config ] || die "run 'cfo init' first"
   servers=$(server_names | tr '\n' ' ' | sed 's/ $//'); lanes=""; farm=""
   while [ $# -gt 0 ]; do case "$1" in --servers) servers=$2; shift 2 ;; --lanes) lanes=$2; shift 2 ;; --farm) farm=$2; shift 2 ;;
     *) die "unknown option $1" ;; esac; done
@@ -379,7 +715,7 @@ cmd_setups() {   # cfo setups [new NAME [--servers 'a b'] [--lanes 'l1 l2'] [--f
 }
 
 cmd_use() {   # cfo use [NAME] — list the setups, or make NAME the project's active setup
-  ROOT=$(project_root); cd "$ROOT" || exit 1; [ -f .codefo/config ] || die "run 'cfo init' first"
+  ensure_git; ROOT=$(project_root); cd "$ROOT" || exit 1; [ -f .codefo/config ] || die "run 'cfo init' first"
   cur=$(sed -n "s/^USE=['\"]*\([A-Za-z0-9_-]*\).*/\1/p" .codefo/config | tail -1)
   if [ $# -eq 0 ]; then
     ls .codefo/setups/*.conf >/dev/null 2>&1 || { say "no setups: every server is used (cfo setups new NAME)"; return 0; }
@@ -403,10 +739,27 @@ cmd_use() {   # cfo use [NAME] — list the setups, or make NAME the project's a
 lane_names() { if ls "$LANE_DIR"/*.conf >/dev/null 2>&1; then for f in "$LANE_DIR"/*.conf; do basename "$f" .conf; done; else echo local; fi; }
 load_lane() {   # sets L_MODEL L_SLOTS L_KIND L_LANECMD L_SERVERS for lane $1
   valid_id name "$1"
-  MODEL=""; SLOTS=1; KIND=local; LANE_CMD=""; LANE_SERVERS=""; AGENT=""; COMMIT=agent
+  MODEL=""; SLOTS=1; KIND=local; LANE_CMD=""; LANE_SERVERS=""; AGENT=""; COMMIT=agent; TAKES=large
   if [ -f "$LANE_DIR/$1.conf" ]; then . "$LANE_DIR/$1.conf"
   elif [ "$1" != local ]; then die "no lane '$1' (cfo lanes; cfo lane add)"; fi
-  L_MODEL=$MODEL; L_SLOTS=$SLOTS; L_KIND=$KIND; L_LANECMD=$LANE_CMD; L_SERVERS=$LANE_SERVERS; L_AGENT=${AGENT:-kilo}; L_COMMIT=$COMMIT
+  L_MODEL=$MODEL; L_SLOTS=$SLOTS; L_KIND=$KIND; L_LANECMD=$LANE_CMD; L_SERVERS=$LANE_SERVERS; L_AGENT=${AGENT:-kilo}; L_COMMIT=$COMMIT; L_TAKES=$TAKES
+}
+# A task's size: a line "Size: small|medium|large" in its file. A lane's TAKES is the largest size it is trusted with, so
+# small work goes to light lanes and the strong ones stay free for what only they can do.
+size_rank() { case "$1" in small) echo 1 ;; medium) echo 2 ;; large) echo 3 ;; *) return 1 ;; esac; }
+task_size() {   # task_size FILE — small, medium, large, or nothing; a bad value is an error
+  z=$(sed -n 's/^[*_]*[Ss]ize:[*_ ]*\([A-Za-z][A-Za-z]*\)[*_. ]*$/\1/p' "$1" | head -1 | tr 'A-Z' 'a-z')
+  [ -z "$z" ] || size_rank "$z" >/dev/null || die "$1: Size is small, medium or large, not '$z'"
+  printf '%s' "$z"
+}
+lanes_for() {   # lanes_for SIZE — the project's lanes that take it, tightest fit first, then in the project's order
+  [ -n "$1" ] || { printf '%s\n' $LANES; return; }
+  need=$(size_rank "$1")
+  for l in $LANES; do ( load_lane "$l"; t=$(size_rank "$L_TAKES") || t=3; [ "$t" -lt "$need" ] || echo "$t $l" ); done | sort -s -n -k1,1 | cut -d' ' -f2
+}
+check_size() {   # check_size TASK FILE LANE — dies when no lane of the project may take the task
+  z=$(task_size "$2") || exit 1
+  [ -n "$3" ] || [ -n "$(lanes_for "$z")" ] || die "task $1 is $z and no lane here takes that (LANES='$LANES'): split it, do it yourself, or force one with --lane"
 }
 lane_fits() {   # lane_fits — may the loaded lane run on the current server? prints its capacity there
   [ -z "$L_SERVERS" ] || inlist "$S_ALIAS" "$L_SERVERS" || return 1
@@ -426,19 +779,20 @@ cmd_lanes() {
       busy=$((busy + $(busy_on "$s" "$l"))); [ "$L_KIND" = local ] && cap=$((cap + c))
     done
     [ "$L_KIND" = api ] && cap=$L_SLOTS
-    printf '%-12s %-6s %-6s %s/%s busy  %s\n' "$l" "$L_KIND" "$L_AGENT" "$busy" "$cap" "${L_MODEL:-(agent CLI default)}"
+    printf '%-12s %-6s %-8s %s/%s busy  up to %-6s  %s\n' "$l" "$L_KIND" "$L_AGENT" "$busy" "$cap" "$L_TAKES" "${L_MODEL:-(agent CLI default)}"
   done
 }
-LANE_USAGE="cfo lane add NAME [--agent kilo|codex|claude] [--model M] [--oss ollama|lmstudio] [--slots N] [--api|--local] [--servers 'a b'] [--cmd CMD] | cfo lane rm NAME"
+LANE_USAGE="cfo lane add NAME [--agent kilo|codex|claude|opencode] [--model M] [--oss ollama|lmstudio] [--slots N] [--takes SIZE] [--api|--local] [--servers 'a b'] [--cmd CMD] | cfo lane rm NAME"
 cmd_lane() {   # see LANE_USAGE
   case "${1:-}" in
     add)
       name=${2:?usage: $LANE_USAGE}; shift 2
-      model=""; slots=1; kind=""; cmd=""; servers=""; agent=""; oss=""
+      model=""; slots=1; kind=""; cmd=""; servers=""; agent=""; oss=""; takes=large
       while [ $# -gt 0 ]; do case "$1" in --model) model=$2; shift 2 ;; --slots) slots=$2; shift 2 ;; --api) kind=api; shift ;;
-        --local) kind=local; shift ;; --agent) agent=$2; shift 2 ;; --oss) oss=$2; shift 2 ;;
+        --local) kind=local; shift ;; --agent) agent=$2; shift 2 ;; --takes) takes=$2; shift 2 ;; --oss) oss=$2; shift 2 ;;
         --cmd) cmd=$2; shift 2 ;; --servers) servers=$2; shift 2 ;; *) die "unknown option $1" ;; esac; done
       valid_id name "$name"; valid_id int "$slots"; for s in $servers; do valid_id name "$s"; done
+      size_rank "$takes" >/dev/null || die "--takes is small, medium or large"
       case "$model" in *[!A-Za-z0-9._:/@-]*) die "invalid model '$model'" ;; esac
       if [ -n "$oss" ]; then
         [ "$agent" = codex ] || die "--oss needs --agent codex"
@@ -447,14 +801,15 @@ cmd_lane() {   # see LANE_USAGE
       fi
       if [ -n "$agent" ]; then
         [ -z "$cmd" ] || die "give --agent or --cmd, not both"
-        cmd=$(preset_cmd "$agent" "$oss") || die "unknown agent '$agent' (kilo, codex, claude)"
-        # codex and claude use their provider's cloud model unless --oss: the code goes to that provider.
+        cmd=$(preset_cmd "$agent" "$oss") || die "unknown agent '$agent' (kilo, codex, claude, opencode)"
+        [ "$agent" = opencode ] && model=${model:-$OPENCODE_MODEL}
+        # codex, claude and opencode use their provider's cloud model unless --oss: the code goes to that provider.
         [ -n "$kind" ] || { [ "$agent" = kilo ] && kind=local || kind=api; }
       fi
       kind=${kind:-local}
       mkdir -p "$LANE_DIR"
       { printf '# CodeFO lane (cfo lane add). No keys here: they live on the servers (cfo secret).\n'
-        printf 'MODEL=%s\nSLOTS=%s\nKIND=%s\n' "$(q "$model")" "$slots" "$kind"
+        printf 'MODEL=%s\nSLOTS=%s\nKIND=%s\nTAKES=%s\n' "$(q "$model")" "$slots" "$kind" "$takes"
         [ -n "$servers" ] && printf 'LANE_SERVERS=%s\n' "$(q "$servers")"
         [ -n "$agent" ] && printf 'AGENT=%s\n' "$agent"
         # Codex's sandbox keeps .git read-only even in a writable folder: CodeFO commits and pushes after it ends.
@@ -462,6 +817,7 @@ cmd_lane() {   # see LANE_USAGE
         [ -n "$cmd" ] && printf 'LANE_CMD=%s\n' "$(q "$cmd")"; } > "$LANE_DIR/$name.conf"
       say "lane $name: ${agent:-kilo} ${model:-(its default model)}, $slots slot(s), $kind${servers:+, on $servers}"
       [ "$kind" = api ] && say "  an api lane sends the project's code to the model's provider: list it in LANES only where that is accepted"
+      [ "$agent" = opencode ] && case "$model" in *-free) say "  free for a limited time, with a daily limit set by OpenCode; when it runs out, run the task again on another lane" ;; esac
       [ -z "$servers" ] && [ "$kind" = local ] && [ -n "$(server_names | sed -n 2p)" ] && say "  no --servers: it may run on any agent server of the setup"
       true ;;
     rm) valid_id name "${2:-}"; rm -f "$LANE_DIR/$2.conf" && say "lane $2 removed" ;;
@@ -490,7 +846,7 @@ cmd_secret() {   # cfo secret NAME [--on ALIAS] — read a value from stdin and 
 # Prefers, in order: the project's lane order, a server whose model already answers, the most free slots.
 pick() {
   P_SERVER=""; P_LANE=""
-  for l in ${1:-$LANES}; do
+  for l in ${1:-$(lanes_for "$3")}; do
     load_lane "$l"
     if [ "$L_KIND" = api ]; then used=0
       for s in $SERVERS; do used=$((used + $(busy_on "$s" "$l"))); done
@@ -519,7 +875,7 @@ run_task() {
   for s in $SERVERS; do
     grep -q "^run [^ ]* [^ ]* ${NAME}__$task\$" "$SERVER_DIR/$s.facts" 2>/dev/null && { unlock; die "task $task is already running on $s"; }
   done
-  if ! pick "$lane" "$on"; then unlock; return 2; fi
+  if ! pick "$lane" "$on" "$(task_size "$file")"; then unlock; return 2; fi
   use_server "$P_SERVER"; load_lane "$P_LANE"; L_CMD=${L_LANECMD:-$AGENT_CMD}
   if [ "$L_KIND" = local ] && [ "$LLM_MANAGED" = yes ] && [ "$(fact "$P_SERVER" model)" != "$S_INSTANCES" ] &&
      { [ "$HOST" != local ] || [ -x "$HOME/$REMOTE_ROOT/llm/start.sh" ]; }; then
@@ -529,8 +885,9 @@ run_task() {
   rcp "$file" "$PDIR/work/task-$task.md" || { unlock; die "cannot copy the task file to $P_SERVER"; }
   prompt=$(sed -e "s/@TASK@/$task/g" -e "s|@CONTEXT@|$CONTEXT_FILES|g" "$CFO_HOME/templates/agent_prompt.txt" | tr '\n' ' ')
   [ "$L_COMMIT" = cfo ] && prompt="$prompt Your sandbox cannot write .git: do not commit or push; CodeFO commits and pushes your changes when you end. Still run the gate and write the report."
-  rsh_in "cd $PDIR && TASK=$(q "$task") PROJECT=$(q "$NAME") LANE=$(q "$P_LANE") ALIAS=$(q "$P_SERVER") LLM_PORT=$LLM_PORT INSTANCES=$S_INSTANCES RUNNING=\$HOME/$REMOTE_ROOT/running SECRETS=\$HOME/$REMOTE_ROOT/secrets.env CFO_MAIN=$(q "$MAIN") CFO_SETUP=$(q "$SETUP") CFO_GATE=$(q "$GATE") CFO_PROMPT=$(q "$prompt") CFO_MODEL=$(q "$L_MODEL") CFO_AGENT_CMD=$(q "$L_CMD") CFO_COMMIT=$(q "$L_COMMIT") GIT_AUTHOR_NAME=$(q "$AGENT_NAME") GIT_AUTHOR_EMAIL=$(q "$AGENT_EMAIL") GIT_COMMITTER_NAME=$(q "$AGENT_NAME") GIT_COMMITTER_EMAIL=$(q "$AGENT_EMAIL") sh -s" <<'EOF' || { unlock; die "the agent did not start on $P_SERVER"; }
+  rsh_in "cd $PDIR && TASK=$(q "$task") PROJECT=$(q "$NAME") LANE=$(q "$P_LANE") ALIAS=$(q "$P_SERVER") LLM_PORT=$LLM_PORT INSTANCES=$S_INSTANCES RUNNING=\$HOME/$REMOTE_ROOT/running SECRETS=\$HOME/$REMOTE_ROOT/secrets.env AGENT_PATH=$(agent_path) CFO_MAIN=$(q "$MAIN") CFO_SETUP=$(q "$SETUP") CFO_GATE=$(q "$GATE") CFO_PROMPT=$(q "$prompt") CFO_MODEL=$(q "$L_MODEL") CFO_AGENT_CMD=$(q "$L_CMD") CFO_COMMIT=$(q "$L_COMMIT") GIT_AUTHOR_NAME=$(q "$AGENT_NAME") GIT_AUTHOR_EMAIL=$(q "$AGENT_EMAIL") GIT_COMMITTER_NAME=$(q "$AGENT_NAME") GIT_COMMITTER_EMAIL=$(q "$AGENT_EMAIL") sh -s" <<'EOF' || { unlock; die "the agent did not start on $P_SERVER"; }
 set -e
+PATH=$AGENT_PATH; export PATH
 proj=$(pwd); work=$(cd work && pwd); mkdir -p tasks "$RUNNING"
 # One worktree per task, so agents on several lanes work side by side.
 git -C repo fetch -q origin
@@ -598,6 +955,7 @@ cmd_run() {   # cfo run TASK [task-file] [--lane LANE] [--on ALIAS] [--after 'A 
     unmet=$(deps_unmet $(task_deps "$file") $T_AFTER)
     [ -z "$unmet" ] || die "task $task depends on work not merged into $MAIN yet: $unmet(fetch and merge them, use cfo queue, or --force)"
   fi
+  check_size "$task" "$file" "$T_LANE"
   run_task "$task" "$file" "$T_LANE" "$T_ON"; rc=$?
   [ $rc -eq 2 ] && die "no free slot on any lane this project accepts (LANES='$LANES', servers: $SERVERS): cfo lanes, cfo queue, or wait"
   return $rc
@@ -608,7 +966,7 @@ cmd_queue() {   # cfo queue TASK... [--lane LANE] [--on ALIAS] [--poll S] [--aft
   # Independent tasks start side by side on free slots; dependent ones wait. Ends when every task has started.
   task_args "$@"; [ -n "$T_ARGS" ] || die "usage: cfo queue TASK... [--lane L] [--on A] [--poll S] [--after 'A B']"
   load_project
-  for task in $T_ARGS; do valid_id task "$task"; [ -f ".codefo/tasks/$task.md" ] || die "no task file .codefo/tasks/$task.md"; done
+  for task in $T_ARGS; do valid_id task "$task"; [ -f ".codefo/tasks/$task.md" ] || die "no task file .codefo/tasks/$task.md"; check_size "$task" ".codefo/tasks/$task.md" "$T_LANE"; done
   for task in $T_ARGS; do   # a dependency must be in the queue, merged already, or at least started before
     for d in $(task_deps ".codefo/tasks/$task.md") $T_AFTER; do
       [ "$d" = "$task" ] && die "task $task depends on itself"
@@ -672,6 +1030,7 @@ cmd_wait() {   # cfo wait TASK... [--any] [--poll S] — prints each task the mo
       case "$st" in
         end)
           rsh "cd $PDIR/work; s=\$(cat agent-$task.start); e=\$(sed -n 2p agent-$task.end); echo \"task $task (\$(cat agent-$task.lane 2>/dev/null)@$S_ALIAS): finished, exit \$(head -1 agent-$task.end), \$(( (e-s)/60 )) min\""
+          quota_hint "$task"
           [ "$any" -eq 1 ] && return 0
           continue ;;
         run) eval "$v=0" ;;
@@ -685,6 +1044,12 @@ cmd_wait() {   # cfo wait TASK... [--any] [--poll S] — prints each task the mo
     pending=$still
     [ -n "$(printf %s "$pending" | tr -d ' ')" ] && sleep "$T_POLL"
   done
+  return 0
+}
+
+quota_hint() {   # a provider that refused for lack of quota ends a task early: say so, instead of a bare exit code
+  rsh "cd $PDIR/work; [ ! -f agent-report-$1.md ] && tail -n 15 agent-$1.log 2>/dev/null | grep -qiE 'FreeUsageLimit|usage limit|free usage|rate limit|quota|too many requests'" &&
+    say "  the provider's limit ran out before the task was done: run it again on another lane (cfo run $1 --lane ...), or later"
   return 0
 }
 
@@ -706,7 +1071,7 @@ cmd_fetch() {   # cfo fetch TASK
 
 cmd_merge() {   # cfo merge TASK — stage the agent's branch as a merge into MAIN (no commit, no push)
   task=${1:?usage: cfo merge TASK}; valid_id task "$task"; ROOT=$(project_root); cd "$ROOT" || exit 1
-  MAIN=$(sed -n "s/^MAIN=\([A-Za-z0-9._/-]*\).*/\1/p" .codefo/config | tail -1); MAIN=${MAIN:-main}
+  MAIN=$(sed -n "s/^MAIN='*\([A-Za-z0-9._/-]*\).*/\1/p" .codefo/config | tail -1); MAIN=${MAIN:-main}
   ref="codefo/agent/$task"
   git rev-parse -q --verify "$ref" >/dev/null || die "no $ref here: cfo fetch $task first"
   [ -z "$(git status --porcelain --untracked-files=no)" ] || die "commit or stash local changes first"
@@ -723,6 +1088,38 @@ cmd_stop() {   # cfo stop TASK — stop one agent (the model keeps running)
 }
 
 cmd_gate() { load_project; sh -c "$GATE"; }
+
+# cfo plan — what the captain needs to keep every resource busy: the crew's free slots and record, the farm's CPUs,
+# and each task file that has not run yet, with the lanes that fit its size and what it waits for.
+cmd_plan() {
+  load_project; probe_servers $(printf '%s\n' $SERVERS $FARM_SERVERS | sort -u)
+  say "lanes (tightest fit first is how tasks are placed)"; freeall=0
+  for l in $LANES; do
+    load_lane "$l"; busy=0; cap=0
+    for s in $SERVERS; do [ "$(fact "$s" state)" = up ] || continue; use_server "$s"; c=$(lane_fits) || continue
+      busy=$((busy + $(busy_on "$s" "$l"))); [ "$L_KIND" = api ] && cap=$L_SLOTS || cap=$((cap + c)); done
+    free=$((cap - busy)); [ $free -gt 0 ] || free=0; freeall=$((freeall + free))
+    # The record: the last result of each task on this lane, on any project.
+    rec=$([ -f "$LEDGER" ] && awk -F '\t' -v l="$l" '$4 == "finished" && index($5, l "@") == 1 { r[$2 "/" $3] = $5 }
+      END { for (k in r) { n++; if (r[k] ~ /exit 0,/) ok++; m = r[k]; sub(/.*exit [0-9]+, /, "", m); t += m + 0 }
+        if (n) printf "%d of %d tasks ended well, %d min on average", ok, n, t / n }' "$LEDGER")
+    printf '  %-14s %s free of %s   up to %-6s  %s\n' "$l" "$free" "$cap" "$L_TAKES" "${rec:-no record yet}"
+  done
+  say "farm"; for s in $FARM_SERVERS; do [ "$(fact "$s" state)" = up ] && use_server "$s" && has_role farm && printf '  %-14s %s cpus, load %s\n' "$s" "$(fact "$s" cpus)" "$(fact "$s" load)"; done
+  say "tasks not run yet"; ready=""; nready=0; n=0
+  for f in .codefo/tasks/*.md; do
+    t=$(basename "$f" .md); [ -f "$f" ] && [ "$t" != TEMPLATE ] && [ ! -f "$STATE_DIR/$NAME/$t" ] || continue
+    n=$((n + 1)); z=$(task_size "$f") || continue; unmet=$(deps_unmet $(task_deps "$f")); fit=$(lanes_for "$z" | tr '\n' ' ')
+    if [ -n "$unmet" ]; then note="waits for $unmet"
+    elif [ -z "$fit" ]; then note="no lane takes it: split it or do it yourself"
+    else note="ready: $fit"; ready="$ready $t"; nready=$((nready + 1)); fi
+    printf '  %-20s %-7s %s\n' "$t" "${z:-no size}" "$note"
+  done
+  [ $n -gt 0 ] || say "  (none)"
+  if [ $nready -gt 0 ]; then say "next: cfo queue$ready"; fi
+  if [ $freeall -gt $nready ]; then say "idle: $((freeall - nready)) slot(s) with nothing to run: write that many independent specs"; fi
+  return 0
+}
 
 # ---- farm: the servers' CPUs. Runs in a fresh checkout of MAIN (or --ref), never in an agent's clone.
 #   cfo farm [--ref REF] [--on ALIAS] -- COMMAND       one command, all cores of one server (the least loaded, or --on)
@@ -836,13 +1233,15 @@ usage() {
   cat <<EOF
 cfo $CFO_VERSION — CodeFO: delegate coding and testing to the local models and CPUs of your servers
 
-Machine:  setup user@host [key] | doctor | install-skill
+First:    start [--yes] [--local] [--server user@host] [--crew LIST]   guided setup: servers, crew, project
+Machine:  setup user@host [key] | doctor | install-skill | agent install opencode [--on ALIAS]
 Servers:  servers | server add ALIAS user@host|local [--gpus N] [--slots N] [--root DIR] [--port P] [--roles R] [--managed yes|no]
           server rm ALIAS | server install|up|down|status|bench|tunnel [port]|untunnel [--on ALIAS]
-Project:  init [name] | sync | gate | use [SETUP] | setups new NAME [--servers 'a b'] [--lanes L] [--farm 'a b']
+Project:  init [name] [--yes] [--test CMD] [--main BRANCH] [--lanes L] | sync | gate | use [SETUP] | setups new NAME [--servers 'a b'] [--lanes L] [--farm 'a b']
+Plan:     plan   free slots, each lane's record, the tasks ready to run
 Agent:    run TASK [file] [--lane L] [--on A] | queue TASK... [--after 'A B'] [--poll S] | status [TASK] | wait TASK... [--any] [--poll S]
           log TASK | fetch TASK | merge TASK | stop TASK
-Lanes:    lanes | lane add NAME [--agent kilo|codex|claude] [--model M] [--oss ollama|lmstudio] [--slots N] [--api|--local]
+Lanes:    lanes | lane add NAME [--agent kilo|codex|claude|opencode] [--model M] [--oss ollama|lmstudio] [--slots N] [--takes SIZE] [--api|--local]
           [--servers 'a b'] [--cmd CMD] | lane rm NAME
           secret NAME [--on ALIAS]
 CPUs:     farm [--ref REF] [--on A] [--sweep N [-j J]] -- COMMAND | farm-get ID [dest]
@@ -852,7 +1251,12 @@ Docs: $CFO_HOME/README.md, docs/MANUAL.md, CLAUDE.md (for the coordinating agent
 EOF
 }
 
+# The first time, with nobody's settings on this machine, plain `cfo` opens the guided setup.
+[ $# -gt 0 ] || { [ -n "$(server_names)" ] || { if interactive; then set -- start; else say "First time here? cfo start"; say ""; fi; }; }
 case "${1:-help}" in
+  start) shift; cmd_start "$@" ;;
+  agent) shift; cmd_agent "$@" ;;
+  plan) cmd_plan ;;
   setup) shift; cmd_setup "$@" ;;
   doctor) cmd_doctor ;;
   servers) shift; cmd_servers "$@" ;;

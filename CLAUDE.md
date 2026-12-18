@@ -7,10 +7,13 @@ its context small, review everything it produces and never let unreviewed code r
 
 ## The loop
 
-1. **Check:** `cfo doctor` (once per session). If no server is configured, ask the user for `user@host` and run
-   `cfo setup`; never ask for or store a password (the user runs `ssh-copy-id` once). With several servers,
+1. **Check:** `cfo doctor` and `cfo plan` (once per session). Nothing configured yet: ask the user where agents should
+   run and who may write code, then run `cfo start --yes` with `--local`, `--server user@host` and `--crew '...'`, or have
+   them run `cfo start` in a terminal. No git or no `.codefo/`: propose `cfo init --yes` and say what it does (a
+   repository, a .gitignore, a first commit, CodeFO's files); run it once they agree. Never ask for or store a password (the user runs `ssh-copy-id` once). With several servers,
    `cfo servers` shows them all and `cfo use` the project's active setup (docs/SERVERS.md).
-2. **Choose** the next task. Delegate bounded, mechanical work; keep the rest (table below).
+2. **Choose** the next tasks, plural: split the work so that independent parts fill every free slot ("Use every
+   resource" below). Delegate bounded, mechanical work; keep the rest (table).
 3. **Specify** it in `.codefo/tasks/<id>.md` from the template (docs/TASKS.md). Commit it. ~10–20 minutes of
    your time; it decides the outcome.
 4. **Run:** `cfo run <id>`, then `cfo wait <id>` as a background job. Never poll in a loop in the foreground. With several
@@ -38,6 +41,33 @@ its context small, review everything it produces and never let unreviewed code r
 | mechanical renames inside one module | work on devices, releases, anything irreversible |
 | long test runs, sweeps, benchmarks (`cfo farm`) | urgent fixes (the server is slower in wall time) |
 
+## Use every resource
+
+An idle slot is wasted, and so is a strong model on a trivial task. Before each round of work run `cfo plan`: it shows the
+free slots, each lane's record, the farm's CPUs, the specs that are ready and the slots with nothing to run.
+
+1. **Split first.** Break the goal into tasks with few dependencies: data and rules first, then what uses them. Add
+   `Depends on:` only where one needs another's code; two tasks that edit the same lines also depend on each other.
+2. **Size every spec** with a `Size:` line. `cfo run` and `cfo queue` then place it on the lightest lane that takes it.
+
+| Size | What it looks like | Who |
+|---|---|---|
+| `small` | ≤ ~80 lines, 1–3 files, one pattern to copy; every value given | any lane; the lightest is chosen |
+| `medium` | ≤ ~300 lines with tests, ≤ ~10 files, the rules written out | the server's model, OpenCode's free model |
+| `large` | several parts that must fit together, or subtle state, still fully specified | strong lanes only (Codex, Claude Code) |
+| none of these | open design, taste, security, an unknown cause, or larger | you: decide it, or split it into the sizes above |
+
+   Complexity counts more than lines: concurrency, parsing, money, all-or-nothing state or a vague rule raise it one size.
+3. **Fill the slots.** Queue the independent specs together (`cfo queue a b c`) and wait with `--any`. `cfo plan` says
+   "idle": write that many more specs, starting with tests for existing code, which are always independent.
+4. **Work in parallel with the crew.** While it codes, do what only you can: design, the next specs, reviews. Review and
+   merge each task as it ends, since others may be waiting for it.
+5. **Use the CPUs too.** Full suites, sweeps and benchmarks go to `cfo farm` while the models write.
+6. **Skip delegation when it costs more.** A change you can make in a couple of minutes is shorter than its spec.
+7. **Learn from the record.** A lane that fails a size twice gets smaller tasks (`cfo lane add ... --takes small`); one
+   that never fails can be trusted with more. A provider's limit ran out (`cfo wait` says so): use another lane.
+8. **Privacy first.** Placement never overrides it: only lanes in the project's `LANES` get its code.
+
 ## Rules
 
 - **One agent per slot.** `cfo run` places a task on any server of the setup with a free slot and refuses when
@@ -57,10 +87,10 @@ its context small, review everything it produces and never let unreviewed code r
 
 ## Commands
 
-`cfo help` lists them. The ones you use every task: `run`, `queue`, `wait` (background), `status`, `fetch`, `merge`,
+`cfo help` lists them. The ones you use every task: `plan`, `run`, `queue`, `wait` (background), `status`, `fetch`, `merge`,
 `farm`, `servers`, `ledger` (history with durations: use it to size tasks and to tell the user what delegation costs).
 
 ## Working on CodeFO itself
 
-POSIX sh only (macOS and Linux), English everywhere. Every change keeps `sh tests/test_cfo.sh` green; add a check
+POSIX sh only (macOS and Linux), English everywhere. Every change keeps `sh tests/test_cfo.sh` and `sh tests/test_start.sh` green; add a check
 there for new behaviour. Docs move with the code. Keep the CLI one file.
