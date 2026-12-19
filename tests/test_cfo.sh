@@ -56,6 +56,27 @@ git commit -qm "Merge feat"
 check "the gate fails a protected change" '"$CFO" fetch bad | grep -q "GATE: FAIL"'
 check "fetch lists the protected path" '"$CFO" fetch bad | grep -A2 "protected paths" | grep -q AGENTS.md'
 
+# An agent that says 0 and delivers nothing has failed; a report or a branch alone is a result.
+cat > "$HOME/bin/lazy-agent" <<'EOF'
+#!/bin/sh
+case "$CFO_TASK" in
+  half) echo x > left.txt ;;
+  diag) echo "# diagnosis" > "$CFO_REPORT" ;;
+  quiet) echo y > y.txt; git add -A; git commit -qm y; git push -q -u origin "agent/$CFO_TASK" ;;
+  crash) exit 5 ;;
+esac
+EOF
+chmod +x "$HOME/bin/lazy-agent"
+cp "$CODEFO_CONFIG_DIR/config" "$T/config.keep"; printf 'AGENT_CMD=%s\n' "'$HOME/bin/lazy-agent'" >> "$CODEFO_CONFIG_DIR/config"
+for t in void half diag quiet crash; do cp .codefo/tasks/TEMPLATE.md "$T/$t.md"; "$CFO" run $t "$T/$t.md" >/dev/null; "$CFO" wait $t --poll 1 > "$T/$t.out"; done
+check "exit 0 with no branch and no report is a failure" 'grep -q "task void .*FAILED, nothing delivered" "$T/void.out" && ! grep -q "exit 0" "$T/void.out" && "$CFO" status void | grep -q "FAILED, nothing delivered"'
+check "wait says what was left uncommitted" 'grep -Eq "left +1 uncommitted" "$T/half.out" && ! grep -q "uncommitted" "$T/void.out"'
+check "a report alone, or a branch alone, is a result" 'grep -q "finished, exit 0" "$T/diag.out" && grep -q "finished, exit 0" "$T/quiet.out"'
+check "the agent's own error code is kept" 'grep -q "finished, exit 5" "$T/crash.out"'
+"$CFO" wait void --poll 1 >/dev/null
+check "the ledger counts it as a failure, once" '[ "$(grep -c "void.finished.*exit 97, 0 min, nothing delivered" "$CODEFO_CONFIG_DIR/ledger.tsv")" = 1 ]'
+cp "$T/config.keep" "$CODEFO_CONFIG_DIR/config"
+
 check "a missing task file is refused" '! "$CFO" run nope 2>/dev/null'
 check "a bad task id is refused" '! "$CFO" run "a b" 2>/dev/null'
 

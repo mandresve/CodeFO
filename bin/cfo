@@ -898,6 +898,10 @@ pick() {
   return 1
 }
 
+EMPTY=97   # the exit code CodeFO gives a task whose agent said 0 and delivered nothing
+# ended_as TASK — shell code for the server: how the task ended, in words
+ended_as() { printf '%s' "c=\$(head -1 agent-$1.end); if [ \"\$c\" = $EMPTY ]; then printf 'FAILED, nothing delivered (no commits pushed, no report)'; else printf 'finished, exit %s' \"\$c\"; fi"; }
+
 # run_task TASK FILE LANE ON — 0 started, 2 no free slot; dies on errors
 run_task() {
   task=$1; file=$2; lane=$3; on=$4
@@ -918,7 +922,7 @@ run_task() {
   rcp "$file" "$PDIR/work/task-$task.md" || { unlock; die "cannot copy the task file to $P_SERVER"; }
   prompt=$(sed -e "s/@TASK@/$task/g" -e "s|@CONTEXT@|$CONTEXT_FILES|g" "$CFO_HOME/templates/agent_prompt.txt" | tr '\n' ' ')
   [ "$L_COMMIT" = cfo ] && prompt="$prompt Your sandbox cannot write .git: do not commit or push; CodeFO commits and pushes your changes when you end. Still run the gate and write the report."
-  rsh_in "cd $PDIR && TASK=$(q "$task") PROJECT=$(q "$NAME") LANE=$(q "$P_LANE") ALIAS=$(q "$P_SERVER") LLM_PORT=$LLM_PORT INSTANCES=$S_INSTANCES RUNNING=\$HOME/$REMOTE_ROOT/running SECRETS=\$HOME/$REMOTE_ROOT/secrets.env AGENT_PATH=$(agent_path) CFO_MAIN=$(q "$MAIN") CFO_SETUP=$(q "$SETUP") CFO_GATE=$(q "$GATE") CFO_PROMPT=$(q "$prompt") CFO_MODEL=$(q "$L_MODEL") CFO_AGENT_CMD=$(q "$L_CMD") CFO_COMMIT=$(q "$L_COMMIT") GIT_AUTHOR_NAME=$(q "$AGENT_NAME") GIT_AUTHOR_EMAIL=$(q "$AGENT_EMAIL") GIT_COMMITTER_NAME=$(q "$AGENT_NAME") GIT_COMMITTER_EMAIL=$(q "$AGENT_EMAIL") sh -s" <<'EOF' || { unlock; die "the agent did not start on $P_SERVER"; }
+  rsh_in "cd $PDIR && TASK=$(q "$task") PROJECT=$(q "$NAME") LANE=$(q "$P_LANE") ALIAS=$(q "$P_SERVER") LLM_PORT=$LLM_PORT INSTANCES=$S_INSTANCES RUNNING=\$HOME/$REMOTE_ROOT/running SECRETS=\$HOME/$REMOTE_ROOT/secrets.env AGENT_PATH=$(agent_path) CFO_MAIN=$(q "$MAIN") CFO_SETUP=$(q "$SETUP") CFO_GATE=$(q "$GATE") CFO_PROMPT=$(q "$prompt") CFO_MODEL=$(q "$L_MODEL") CFO_AGENT_CMD=$(q "$L_CMD") CFO_COMMIT=$(q "$L_COMMIT") CFO_EMPTY=$EMPTY GIT_AUTHOR_NAME=$(q "$AGENT_NAME") GIT_AUTHOR_EMAIL=$(q "$AGENT_EMAIL") GIT_COMMITTER_NAME=$(q "$AGENT_NAME") GIT_COMMITTER_EMAIL=$(q "$AGENT_EMAIL") sh -s" <<'EOF' || { unlock; die "the agent did not start on $P_SERVER"; }
 set -e
 PATH=$AGENT_PATH; export PATH
 proj=$(pwd); work=$(cd work && pwd); mkdir -p tasks "$RUNNING"
@@ -950,7 +954,10 @@ reg="$RUNNING/${PROJECT}__$TASK"
 post=true
 rm -f "$work/agent-gate-$TASK.log"
 [ "$CFO_COMMIT" = cfo ] && post="git add -A && { git diff --cached --quiet || git commit -qm 'agent: $TASK (committed by CodeFO)'; }; CFO_COMMIT=agent sh -c \"\$CFO_GATE\" > '$work/agent-gate-$TASK.log' 2>&1; git push -q -u origin 'agent/$TASK'"
-nohup sh -c "[ -f '$SECRETS' ] && . '$SECRETS'; $CFO_SETUP; $CFO_AGENT_CMD; rc=\$?; $post; echo \$rc > '$work/agent-$TASK.end'; date +%s >> '$work/agent-$TASK.end'; rm -f '$reg'" \
+# An agent may end with exit 0 and leave nothing: no commits on its pushed branch and no report. That is a failure, whatever
+# its exit code says: $CFO_EMPTY. A report alone is a result (a diagnosis), and so is a branch without a report.
+check="if [ \$rc = 0 ] && [ ! -s '$CFO_REPORT' ] && [ -z \"\$(git --git-dir='$proj/origin.git' rev-list -1 '$CFO_MAIN..refs/heads/agent/$TASK' 2>/dev/null)\" ]; then rc=$CFO_EMPTY; echo 'cfo: the agent ended with exit 0 but pushed no commits and wrote no report'; fi"
+nohup sh -c "[ -f '$SECRETS' ] && . '$SECRETS'; $CFO_SETUP; $CFO_AGENT_CMD; rc=\$?; $post; $check; echo \$rc > '$work/agent-$TASK.end'; date +%s >> '$work/agent-$TASK.end'; rm -f '$reg'" \
   > "$work/agent-$TASK.log" 2>&1 &
 echo "$LANE $! $k" > "$reg"
 echo "agent started: $TASK on $ALIAS, lane $LANE, slot $k (server log: $work/agent-$TASK.log)"
@@ -1037,7 +1044,7 @@ cmd_status() {   # cfo status [TASK]
   load_project
   if [ -n "${1:-}" ]; then
     valid_id task "$1"; task_server "$1"
-    rsh "cd $PDIR/work; l=\$(cat agent-$1.lane 2>/dev/null)@$S_ALIAS; if [ -f agent-$1.end ]; then s=\$(cat agent-$1.start); e=\$(sed -n 2p agent-$1.end); echo \"task $1 (\$l): finished, exit \$(head -1 agent-$1.end), \$(( (e-s)/60 )) min\"; elif [ -f agent-$1.start ]; then echo \"task $1 (\$l): running for \$(( (\$(date +%s)-\$(cat agent-$1.start))/60 )) min\"; else echo 'task $1: never started on $S_ALIAS'; fi; tail -n ${CFO_TAIL:-12} agent-$1.log 2>/dev/null | cut -c1-160"
+    rsh "cd $PDIR/work; l=\$(cat agent-$1.lane 2>/dev/null)@$S_ALIAS; if [ -f agent-$1.end ]; then s=\$(cat agent-$1.start); e=\$(sed -n 2p agent-$1.end); echo \"task $1 (\$l): \$($(ended_as "$1")), \$(( (e-s)/60 )) min\"; elif [ -f agent-$1.start ]; then echo \"task $1 (\$l): running for \$(( (\$(date +%s)-\$(cat agent-$1.start))/60 )) min\"; else echo 'task $1: never started on $S_ALIAS'; fi; tail -n ${CFO_TAIL:-12} agent-$1.log 2>/dev/null | cut -c1-160"
     return
   fi
   say "setup: ${SETUP_NAME:-(none: every server)}  lanes: $LANES"
@@ -1080,7 +1087,8 @@ cmd_wait() {   # cfo wait TASK... [--any] [--poll S] — prints each task the mo
       fi
       case "$st" in
         end)
-          rsh "cd $PDIR/work; s=\$(cat agent-$task.start); e=\$(sed -n 2p agent-$task.end); echo \"task $task (\$(cat agent-$task.lane 2>/dev/null)@$S_ALIAS): finished, exit \$(head -1 agent-$task.end), \$(( (e-s)/60 )) min\""
+          rsh "cd $PDIR/work; s=\$(cat agent-$task.start); e=\$(sed -n 2p agent-$task.end); echo \"task $task (\$(cat agent-$task.lane 2>/dev/null)@$S_ALIAS): \$($(ended_as "$task")), \$(( (e-s)/60 )) min\""
+          [ $hint -eq 1 ] || empty_hint "$task"
           [ $hint -eq 0 ] || say "  the provider's limit ran out before the task was done and it was not moved (no other lane takes it, or it was run with --lane): run it again later, or cfo run $task --lane ..."
           [ "$any" -eq 1 ] && return 0
           continue ;;
@@ -1098,8 +1106,20 @@ cmd_wait() {   # cfo wait TASK... [--any] [--poll S] — prints each task the mo
   return 0
 }
 
+# empty_hint TASK — after a run that delivered nothing: what is left there, the next step, and a line in the ledger, since
+# there is no branch to fetch (and fetch is what records the others).
+empty_hint() {
+  left=$(rsh "cd $PDIR && [ \"\$(head -1 work/agent-$1.end)\" = $EMPTY ] || exit 0; cd tasks/$1 2>/dev/null && echo \"\$(git status --porcelain | wc -l) \$(git rev-list --count origin/$MAIN..HEAD)\" || echo 0 0" 2>/dev/null)
+  [ -n "$left" ] || return 0
+  set -- "$1" $left
+  [ "$2$3" = 00 ] || say "  it left $2 uncommitted file(s) and $3 commit(s) not pushed in $PDIR/tasks/$1 on $S_ALIAS; a new run deletes the uncommitted ones"
+  say "  nothing to review: run it again (cfo run $1), on another lane if it repeats; cfo log $1 shows why"
+  lane=$(task_lane "$1")
+  awk -F '\t' -v p="$NAME" -v t="$1" '$2 == p && $3 == t { x = $4 "," $5 } END { exit x !~ /^finished,.*nothing delivered$/ }' "$LEDGER" 2>/dev/null ||
+    printf '%s\t%s\t%s\tfinished\t%s@%s, exit %s, 0 min, nothing delivered\n' "$(date +%Y-%m-%dT%H:%M:%S)" "$NAME" "$1" "$lane" "$S_ALIAS" "$EMPTY" >> "$LEDGER"
+}
 # limit_test TASK — a shell condition for the server: the task ended without a report because its provider refused for
-# lack of quota. With exit 0 only the plain wordings count: a task may talk about quotas and forget its report.
+# lack of quota. With exit 0 (it did deliver a branch) only the plain wordings count: a task may talk about quotas and forget its report.
 limit_test() {
   cat <<EOF
 { [ ! -f agent-report-$1.md ] && { w='FreeUsageLimit|usage limit|free usage'; [ "\$(head -1 agent-$1.end)" = 0 ] || w="\$w|rate.?limit|quota|too many requests"; tail -n 15 agent-$1.log 2>/dev/null | LC_ALL=C grep -qaiE "\$w"; }; }
@@ -1130,7 +1150,7 @@ move_task() {
 
 cmd_fetch() {   # cfo fetch TASK
   task=${1:?usage: cfo fetch TASK}; valid_id task "$task"; load_project; task_server "$task"; ensure_remote
-  git fetch -q "$REMOTE_NAME" "+agent/$task:refs/remotes/codefo/agent/$task" || die "no branch agent/$task on $S_ALIAS yet"
+  git fetch -q "$REMOTE_NAME" "+agent/$task:refs/remotes/codefo/agent/$task" || die "no branch agent/$task on $S_ALIAS: cfo status $task says whether it is running or failed"
   ref="codefo/agent/$task"
   say "fetched $ref from $S_ALIAS: $(git rev-list --count "$MAIN..$ref") commits, $(git diff --shortstat "$MAIN...$ref")"
   say "--- report"

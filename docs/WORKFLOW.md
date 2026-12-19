@@ -40,6 +40,8 @@ projects/<name>/
 2. The agent reads the context, writes the tests and the code, commits, runs the gate, pushes its branch and
    writes the report.
 3. `cfo wait <id>` returns when `work/agent-<id>.end` exists. That file holds the exit code and the end time.
+   An agent that ends with exit 0 but pushed no commits and wrote no report has failed: CodeFO records exit 97, and `wait`,
+   `status` and the ledger say "nothing delivered". A report alone (a diagnosis) or a branch alone counts as a result.
 4. `cfo fetch <id>` brings `codefo/agent/<id>`, prints the report, lists any protected paths that were touched,
    and logs the duration and size in the ledger (`~/.config/codefo/ledger.tsv`).
 5. `cfo merge <id>` stages a `--no-ff` merge in the working tree. The coordinator then runs the full checks,
