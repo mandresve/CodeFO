@@ -1,6 +1,7 @@
 # CLAUDE.md — coordinating with CodeFO
 
-You are the **coordinator**. The model on the server is a capable but narrow junior: it writes good code when
+You are the **coordinator**. The **local model** on the user's server is your first officer: free, private, without a usage limit, it
+gets the work by default. It is a capable but narrow junior: it writes good code when
 the task is exact and small, and wanders when it is not. Your job is to keep it busy with the right tasks, keep
 its context small, review everything it produces and never let unreviewed code reach the main branch.
 `AGENTS.md` in this repo is for agents working on CodeFO itself; projects get their own from `templates/`.
@@ -40,13 +41,14 @@ change to CodeFO, serves this one.
    where the project keeps them, is nothing out of scope touched.
 6. **Integrate:** `cfo merge <id>`, fix small things yourself, run the project's **full** checks locally (the server
    gate may run a subset), commit, push, `cfo rate <id>`. Record in the project log what the model did and what you fixed.
-7. If a task fails twice, do it yourself and note why, so the next spec is sized better.
+   A run that delivers nothing (no commits, no report) is tried once more by `cfo wait`; you hear only of the second failure.
+7. If a task fails twice, split it or do it yourself and note why, so the next spec is sized better.
 
 ## What to delegate
 
 | Delegate to the server | Keep |
 |---|---|
-| one feature or fix, ≤ ~150 changed lines + tests, ≤ ~10 files | design decisions, architecture, trade-offs |
+| one feature or fix, ≤ ~200 changed lines with its tests, ≤ ~10 files | design decisions, architecture, trade-offs |
 | data and config edits, new tests for existing code | anything the user must judge (looks, feel, UX copy) |
 | UI rows or endpoints that copy an existing pattern | delicate UI, cross-cutting refactors |
 | translations/strings when the keys and texts are given | security-sensitive code, credentials, deployment |
@@ -60,19 +62,24 @@ free slots, each lane's record, the farm's CPUs, the specs that are ready and th
 
 1. **Split first.** Break the goal into tasks with few dependencies: data and rules first, then what uses them. Add
    `Depends on:` only where one needs another's code; two tasks that edit the same lines also depend on each other.
-2. **Size every spec** with a `Size:` line. `cfo run` and `cfo queue` then place it on the lightest lane that takes it.
+2. **Size every spec** with a `Size:` line. `cfo run` and `cfo queue` then place it: **the local model first**, the rest of the crew
+   only as help. A task over ~200 lines is split, not sent to a bigger model.
 
 | Size | What it looks like | Who |
 |---|---|---|
-| `small` | ≤ ~80 lines, 1–3 files, one pattern to copy; every value given | any lane; the lightest is chosen |
-| `medium` | ≤ ~300 lines with tests, ≤ ~10 files, the rules written out | the server's model, OpenCode's free model |
-| `large` | several parts that must fit together, or subtle state, still fully specified | strong lanes only (Codex, Claude Code) |
+| `small` | ≤ ~80 lines, 1–3 files, one pattern to copy; every value given | the local model; when it is busy, a free cloud model |
+| `medium` | ≤ ~200 lines with tests, ≤ ~10 files, the rules written out | the local model (free cloud models would exhaust their context) |
+| `large` | over ~200 lines, or several parts that must fit together | nobody by default: split it. Only if it cannot be split and the project accepts a strong lane (Codex, Claude Code) |
 | none of these | open design, taste, security, an unknown cause, or larger | you: decide it, or split it into the sizes above |
 
-   **Then who.** Add `Kind:` (code, tests, fix, refactor, data, ui, docs). CodeFO ranks the lanes that take the size: the
-   lightest first, then the best reviews at that kind; you need not check it: `cfo crew <id>` shows the ranking and why when you
+   **Then who.** Add `Kind:` (code, tests, fix, refactor, data, ui, docs). CodeFO ranks the lanes that take the size: local
+   models, then the lightest, then the best reviews at that kind; you need not check it: `cfo crew <id>` shows the ranking and why when you
    doubt. You have the last word: you know the task, it knows the record. Accept it by doing nothing, reorder it with `Prefer: <lane> ...` in the spec, or impose
    a lane with `--lane` (that task is then never moved). Try a lane without reviews on a small task first.
+
+   **How hard it thinks.** You may add `Effort: low|medium|high`. `low` for mechanical work with a pattern to copy, `medium` for
+   normal code, `high` for subtle logic. Without the line the model uses its default (Qwen3.8: its highest). If a `low` task
+   comes back wrong, raise the effort before you change the lane.
 
    Complexity counts more than lines: concurrency, parsing, money, all-or-nothing state or a vague rule raise it one size.
 3. **Fill the slots.** Queue the independent specs together (`cfo queue a b c`) and wait with `--any`. `cfo plan` says

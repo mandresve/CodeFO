@@ -216,7 +216,7 @@ Fill it in. The spec is everything the agent knows, so be exact:
 - **the tests**, with their names and assertions;
 - **what is out of scope.**
 
-Keep it to about 150 changed lines. [docs/TASKS.md](TASKS.md) has the checklist and the mistakes to avoid. Commit
+Keep it to about 200 changed lines, tests included. [docs/TASKS.md](TASKS.md) has the checklist and the mistakes to avoid. Commit
 the spec.
 
 ### 5.2 Run it
@@ -327,8 +327,8 @@ captain uses the same commands.
 | `GATE: FAIL protected paths` | The agent touched a path in `PROTECTED`. Review it; never merge it without understanding why |
 | Tests pass on your machine but fail on the server | A toolchain difference. Set `SETUP` in `.codefo/config`, or make the gate run a server-safe subset |
 | `This folder is not under git yet` | Run `cfo init` and accept, or `cfo init --yes` |
-| `task X is large and no lane here takes that` | Split it, or allow a stronger lane in `LANES` |
-| `FAILED, nothing delivered` | The agent ended without commits or a report, even if it said exit 0. Run it again; if it repeats, use another `--lane` or a smaller spec. `cfo log <task>` shows why |
+| `task X is large and no lane here takes that` | Split it into tasks of up to ~200 lines (a task without `Size:` counts as medium), or allow a stronger lane in `LANES` |
+| `FAILED, nothing delivered` | The agent ended without commits or a report, even if it said exit 0, and the automatic second try did too. Write a smaller or more exact spec, or do it yourself. `cfo log <task>` shows why |
 | `the provider's limit ran out` | A free or metered lane is out of quota and no other lane in `LANES` takes the task's size (or it was run with `--lane`): run it again later, or with another `--lane` |
 | `cfo: command not found` | The link isn't on `PATH`. Run `ln -s <CodeFO>/bin/cfo ~/.local/bin/cfo` |
 

@@ -64,17 +64,21 @@ case "$CFO_TASK" in
   diag) echo "# diagnosis" > "$CFO_REPORT" ;;
   quiet) echo y > y.txt; git add -A; git commit -qm y; git push -q -u origin "agent/$CFO_TASK" ;;
   crash) exit 5 ;;
+  second) [ -f "$HOME/tried" ] && echo "# done at last" > "$CFO_REPORT"; touch "$HOME/tried" ;;
 esac
 EOF
 chmod +x "$HOME/bin/lazy-agent"
 cp "$CODEFO_CONFIG_DIR/config" "$T/config.keep"; printf 'AGENT_CMD=%s\n' "'$HOME/bin/lazy-agent'" >> "$CODEFO_CONFIG_DIR/config"
-for t in void half diag quiet crash; do cp .codefo/tasks/TEMPLATE.md "$T/$t.md"; "$CFO" run $t "$T/$t.md" >/dev/null; "$CFO" wait $t --poll 1 > "$T/$t.out"; done
+for t in void half diag quiet crash second; do cp .codefo/tasks/TEMPLATE.md "$T/$t.md"; "$CFO" run $t "$T/$t.md" >/dev/null; "$CFO" wait $t --poll 1 > "$T/$t.out"; done
 check "exit 0 with no branch and no report is a failure" 'grep -q "task void .*FAILED, nothing delivered" "$T/void.out" && ! grep -q "exit 0" "$T/void.out" && "$CFO" status void | grep -q "FAILED, nothing delivered"'
 check "wait says what was left uncommitted" 'grep -Eq "left +1 uncommitted" "$T/half.out" && ! grep -q "uncommitted" "$T/void.out"'
 check "a report alone, or a branch alone, is a result" 'grep -q "finished, exit 0" "$T/diag.out" && grep -q "finished, exit 0" "$T/quiet.out"'
 check "the agent's own error code is kept" 'grep -q "finished, exit 5" "$T/crash.out"'
 "$CFO" wait void --poll 1 >/dev/null
-check "the ledger counts it as a failure, once" '[ "$(grep -c "void.finished.*exit 97, 0 min, nothing delivered" "$CODEFO_CONFIG_DIR/ledger.tsv")" = 1 ]'
+check "a second try that works is all the captain sees fail or finish" 'grep -q "second: lane local delivered nothing.*trying once more" "$T/second.out" && grep -q "task second .*finished, exit 0" "$T/second.out"'
+check "only one more try" '[ "$(grep -c "agent started" "$T/void.out")" = 1 ] && grep -q "tried twice" "$T/void.out"'
+check "what the first try left uncommitted is kept" 'git -C "$HOME/codefo/projects/demo/origin.git" cat-file -e attempt/half:left.txt'
+check "the ledger counts each try as a failure, once" '[ "$(grep -c "void.finished.*exit 97, 0 min, nothing delivered" "$CODEFO_CONFIG_DIR/ledger.tsv")" = 2 ]'
 cp "$T/config.keep" "$CODEFO_CONFIG_DIR/config"
 
 check "a missing task file is refused" '! "$CFO" run nope 2>/dev/null'

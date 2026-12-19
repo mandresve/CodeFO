@@ -91,7 +91,7 @@ for t in s1 m1 l1; do cp .codefo/tasks/TEMPLATE.md .codefo/tasks/$t.md; done
 sed -i.bak 's/^Size: .*/Size: small/' .codefo/tasks/s1.md; sed -i.bak 's/^Size: .*/**Size:** Large/' .codefo/tasks/l1.md; rm -f .codefo/tasks/*.bak
 git add -A; git commit -qm tasks
 check "a large task is refused when no lane takes it" '"$CFO" run l1 2>&1 | grep -q "is large and no lane"'
-"$CFO" lane add strong --cmd "$HOME/codefo/opencode/bin/opencode strong" --takes large >/dev/null
+"$CFO" lane add strong --cmd "$HOME/codefo/opencode/bin/opencode strong" --api --takes large >/dev/null
 sed -i.bak "s/^LANES=.*/LANES='strong deepseek'/" .codefo/config; rm -f .codefo/config.bak; git commit -qam lanes
 check "a sentence that starts with Size: is not a size" '{ echo "Size: one feature or fix"; } > "$T/legacy.md" && cp "$T/legacy.md" .codefo/tasks/zy.md && "$CFO" plan | grep "^  zy " | grep -q "no size"; rm .codefo/tasks/zy.md'
 check "a bad size is refused" 'echo "Size: huge" > .codefo/tasks/zz.md; ! "$CFO" run zz >/dev/null 2>&1; rm .codefo/tasks/zz.md'
@@ -162,6 +162,28 @@ check "a preferred lane the project does not accept is never used, and is said" 
 check "a bad kind is refused" 'echo "Kind: magic" > .codefo/tasks/zz.md; ! "$CFO" run zz >/dev/null 2>&1; rm .codefo/tasks/zz.md'
 check "crew without a task shows the reviews by kind" '"$CFO" crew | grep -q "tests  *fit .*2 bad"'
 git checkout -q .codefo/tasks
+# The local model is the first officer; free cloud models help with small tasks.
+"$CFO" lane add home --local --cmd "$HOME/codefo/opencode/bin/opencode strong" >/dev/null
+"$CFO" lane add free --agent opencode >/dev/null; "$CFO" lane add paid --agent codex >/dev/null
+check "what a lane takes by default: local medium, free cloud small, paid large" '"$CFO" lanes | grep "^home" | grep -q "up to medium" && "$CFO" lanes | grep "^free" | grep -q "up to small" && "$CFO" lanes | grep "^paid" | grep -q "up to large"'
+sed -i.bak "s/^LANES=.*/LANES='free paid home'/" .codefo/config; rm -f .codefo/config.bak
+printf 'Size: medium\n' > .codefo/tasks/km.md; printf 'Kind: code\n' > .codefo/tasks/kn.md; printf 'Size: large\n' > .codefo/tasks/kl.md
+check "a small task goes to the local model first, then to a free one" '[ "$(order k3)" = "home free paid " ]'
+check "a medium task, or one without a size, never goes to the free one" '[ "$(order km)" = "home paid " ] && [ "$(order kn)" = "home paid " ]'
+sed -i.bak "s/^LANES=.*/LANES='free home'/" .codefo/config; rm -f .codefo/config.bak
+check "a task over ~200 lines is refused: split it" '"$CFO" run kl 2>&1 | grep -q "split it into tasks of up to ~200 lines"'
+# Effort: Kilo with a local model gets it in its settings; codex and claude as a flag; another agent says it cannot.
+printf '#!/bin/sh\necho "cfg=$KILO_CONFIG_CONTENT effort=$CFO_EFFORT" > "$CFO_REPORT"\n' > "$HOME/bin-kilo"; chmod +x "$HOME/bin-kilo"
+"$CFO" lane add kil --local --model llama/q-1.5 --cmd "$HOME/bin-kilo" >/dev/null
+sed -i.bak "s/^LANES=.*/LANES='kil free'/" .codefo/config; rm -f .codefo/config.bak
+printf 'Size: small\nEffort: low\n' > .codefo/tasks/ef.md
+check "the effort reaches a local model through Kilo's settings" '"$CFO" run ef | grep -q "effort low" && "$CFO" wait ef --poll 1 >/dev/null && grep -qF "cfg={\"provider\":{\"llama\":{\"models\":{\"q-1.5\":{\"options\":{\"reasoningEffort\":\"low\"}}}}}} effort=low" "$HOME/codefo/projects/shop/work/agent-report-ef.md"'
+check "without the line the model keeps its default" '"$CFO" run k3 --lane kil >/dev/null; "$CFO" wait k3 --poll 1 >/dev/null; grep -qx "cfg= effort=" "$HOME/codefo/projects/shop/work/agent-report-k3.md"'
+check "a lane that cannot pass it on says so" '"$CFO" run ef --lane free 2>&1 | grep -q "does not pass the effort on"; "$CFO" wait ef --poll 1 >/dev/null'
+check "codex and claude get it as a flag" '"$CFO" lane add cl --agent claude >/dev/null; grep -q "model_reasoning_effort=" "$CODEFO_CONFIG_DIR/lanes/paid.conf" && grep -q -- "--effort" "$CODEFO_CONFIG_DIR/lanes/cl.conf"'
+check "a bad effort is refused" 'echo "Effort: huge" > .codefo/tasks/ef.md; ! "$CFO" run ef >/dev/null 2>&1'
+rm -f .codefo/tasks/ef.md
+git checkout -q .codefo; rm -f .codefo/tasks/km.md .codefo/tasks/kn.md .codefo/tasks/kl.md
 
 # ---- a person answering; another project with the same name ----
 mkdir -p "$T/other/shop"; cd "$T/other/shop" || exit 1; echo x > x

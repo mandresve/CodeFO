@@ -109,22 +109,27 @@ The machine you work on can be a server too: `cfo server add mac local --roles a
   shell allowed; no sandbox).
 - Pin the server's own model with `--servers default`, so a task for it never lands on the laptop.
 - **OpenCode with a free model:** `cfo agent install opencode --on lab1`, then `cfo lane add deepseek --agent opencode
-  --takes medium --slots 2 --servers lab1`. It uses DeepSeek V4.1 Flash through OpenCode Zen: no account or key. It is an
+  --slots 2 --servers lab1`. It uses DeepSeek V4.1 Flash through OpenCode Zen: no account or key. It is an
   api lane: the code goes to OpenCode and its provider, which state zero retention and no training on it (their
   [terms](https://opencode.ai/v2/docs/console/models/), checked 2026-12-18). It is free "for a limited time", with a daily
   limit that is not published; when it runs out, `cfo wait` moves the task to another lane (below). The free
   models only work inside OpenCode v2. `--auto` runs commands without a sandbox: prefer a server to your own machine.
   `--model provider/model` uses any other model OpenCode has.
 - **More free models:** `opencode models` lists them (the ids that end in `-free`). Each can be a lane of its own:
-  `cfo lane add muse --agent opencode --model opencode/muse-ember-1.1-free --takes medium --servers lab1`. Read each model's
+  `cfo lane add muse --agent opencode --model opencode/muse-ember-1.1-free --servers lab1`. Read each model's
   data terms first: some keep the code or train on it. Whether they share one daily limit is not published.
 - **Out of quota:** when an api lane's provider refuses for lack of quota, `cfo wait` starts the task again, from main, on
   another lane that takes its size, and waits for it there. The lane gets no new tasks for 60 minutes (`LIMIT_MINUTES` in
   `~/.config/codefo/config`); `cfo lanes` and `cfo plan` show it resting. Only lanes in the project's `LANES` are used, and a
-  task run with `--lane` is never moved. Commits of the first attempt stay on the server as `attempt/<task>`; what it had not
-  committed is lost.
-- **Sizes:** `--takes small|medium|large` is the largest task a lane is trusted with (default `large`). A spec with a
-  `Size:` line goes to the lightest lane that takes it, so strong lanes stay free for large tasks. `--lane` overrides it.
+  task run with `--lane` is never moved. The first attempt stays on the server as the branch `attempt/<task>`, with what
+  it had not committed.
+- **Nothing delivered:** a run that ends with exit 0 but no commits and no report is a failure. `cfo wait` tries it once more,
+  on another lane when one is free (with `--lane`, on the same), and tells the captain only if that fails too.
+- **Effort:** a spec's `Effort: low|medium|high` reaches a local model through Kilo (as llama.cpp's `reasoning_effort`; the
+  model's chat template must know the level) and Codex and Claude Code as a flag. Lanes of those two made before 0.7.0 need
+  `cfo lane add` again. A `--cmd` of your own can use `$CFO_EFFORT`.
+- **Sizes:** `--takes small|medium|large` is the largest task a lane is trusted with . By default a
+  local model takes `medium` (~200 lines), a free cloud model only `small` (~80), a paid one `large`. `--lane` overrides it.
 - `cfo secret NAME` stores a key on every server of the setup (or `--on <alias>`).
 
 ## Who is best for a task
@@ -134,15 +139,16 @@ CodeFO and the captain decide together. CodeFO knows the record; the captain kno
 ```
 $ cfo crew parser-tests
 task parser-tests: small, tests
-  muse         fit 86   up to medium  1 free of 1  tests: 2 good, 0 fixed, 0 bad; all: 3 good, 0 fixed, 0 bad
-  hy4          fit 70   up to medium  1 free of 1  not reviewed yet
-best: muse; cfo run would use muse
+  local        fit 70   up to medium  0 free of 1  not reviewed yet
+  muse         fit 86   up to small   1 free of 1  tests: 2 good, 0 fixed, 0 bad; all: 3 good, 0 fixed, 0 bad
+best: local; cfo run would use muse
 to change it: a line 'Prefer: LANE' in the task, or cfo run parser-tests --lane LANE
 ```
 
 1. **Who may:** the lanes in the project's `LANES` whose `--takes` allows the spec's `Size:`.
-2. **In what order:** the lanes the spec prefers (`Prefer: a b`); then the tightest fit, so strong lanes stay free; then the
-   best fit for its `Kind:`; then the order of `LANES`. A lane with a fit under 40 goes after all the others.
+2. **In what order:** the lanes the spec prefers (`Prefer: a b`); then the local models, which are free, private and
+   have no limit; then the tightest fit, so strong lanes stay free; then the best fit for its `Kind:`; then the order of
+   `LANES`. A lane with a fit under 40 goes after the others of its group (local or cloud).
 3. **Who does it:** the first of them with a free slot that is not out of quota. `--lane` skips all of this.
 
 **The fit** (0–100) comes only from the captain's verdicts, `cfo rate <task> good|fixed|bad`, on every project of this

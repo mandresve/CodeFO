@@ -24,15 +24,15 @@ projects/<name>/
 
 0. `cfo plan` shows the free slots, each lane's record and the tasks ready to run.
 1. `cfo run <id>`:
-   - among the project's lanes it keeps those that take the spec's `Size:`, in the order `cfo crew <id>` shows: the spec's `Prefer:`, the
-     tightest fit, the best reviews at its `Kind:`, then `LANES` order;
+   - among the project's lanes it keeps those that take the spec's `Size:`, in the order `cfo crew <id>` shows: the spec's `Prefer:`, local
+     models, the tightest fit, the best reviews at its `Kind:`, then `LANES` order;
    - it refuses if the task file is missing, if the task is already running, or if no lane has a free slot on any
      server of the setup (`cfo queue` waits instead);
    - it picks a server and a slot ([SERVERS.md](SERVERS.md)), starts the model there if it is stopped, pushes
      MAIN, and copies the task file to `work/`;
    - it creates `agent/<id>` from `origin/MAIN` and launches `AGENT_CMD` with these variables:
      - `CFO_TASK`, `CFO_TASK_FILE`, `CFO_REPORT`, `CFO_GATE`, `WORK`;
-     - `CFO_MODEL` (the lane's model), `CFO_SLOT`, `CFO_LLM_PORT` and `CFO_LLM_URL` (its model instance);
+     - `CFO_MODEL` (the lane's model), `CFO_EFFORT` (the spec's `Effort:`), `CFO_SLOT`, `CFO_LLM_PORT` and `CFO_LLM_URL` (its model instance);
      - `GIT_AUTHOR_*`/`GIT_COMMITTER_*` set to `AGENT_NAME`/`AGENT_EMAIL` (default `CodeFO`), so the agent's
        commits are by CodeFO whatever git config the server has;
      - `CFO_PROMPT`, made from `templates/agent_prompt.txt`.
@@ -41,7 +41,8 @@ projects/<name>/
    writes the report.
 3. `cfo wait <id>` returns when `work/agent-<id>.end` exists. That file holds the exit code and the end time.
    An agent that ends with exit 0 but pushed no commits and wrote no report has failed: CodeFO records exit 97, and `wait`,
-   `status` and the ledger say "nothing delivered". A report alone (a diagnosis) or a branch alone counts as a result.
+   `status` and the ledger say "nothing delivered". It is tried once more before the
+   captain hears of it. A report alone (a diagnosis) or a branch alone counts as a result.
 4. `cfo fetch <id>` brings `codefo/agent/<id>`, prints the report, lists any protected paths that were touched,
    and logs the duration and size in the ledger (`~/.config/codefo/ledger.tsv`).
 5. `cfo merge <id>` stages a `--no-ff` merge in the working tree. The coordinator then runs the full checks,

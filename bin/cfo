@@ -43,8 +43,8 @@ OPENCODE_MODEL='opencode/deepseek-v4.1-flash-free'
 preset_cmd() {   # preset_cmd NAME [oss-provider]
   case "$1" in
     kilo) printf '%s' '~/.kilo/bin/kilo run --auto --title "$CFO_TITLE" ${CFO_MODEL:+-m "$CFO_MODEL"} "$CFO_PROMPT"' ;;
-    codex) printf '%s' "codex exec --sandbox workspace-write --add-dir \"\$CFO_PROJECT_DIR\" --skip-git-repo-check --ephemeral${2:+ --oss --local-provider $2}"' ${CFO_MODEL:+-m "$CFO_MODEL"} "$CFO_PROMPT"' ;;
-    claude) printf '%s' 'claude -p "$CFO_PROMPT" --permission-mode acceptEdits --allowedTools "Bash,Read,Edit,Write,Glob,Grep" ${CFO_MODEL:+--model "$CFO_MODEL"} --add-dir "$CFO_PROJECT_DIR"' ;;
+    codex) printf '%s' "codex exec --sandbox workspace-write --add-dir \"\$CFO_PROJECT_DIR\" --skip-git-repo-check --ephemeral${2:+ --oss --local-provider $2}"' ${CFO_EFFORT:+-c model_reasoning_effort="$CFO_EFFORT"} ${CFO_MODEL:+-m "$CFO_MODEL"} "$CFO_PROMPT"' ;;
+    claude) printf '%s' 'claude -p "$CFO_PROMPT" --permission-mode acceptEdits --allowedTools "Bash,Read,Edit,Write,Glob,Grep" ${CFO_MODEL:+--model "$CFO_MODEL"} ${CFO_EFFORT:+--effort "$CFO_EFFORT"} --add-dir "$CFO_PROJECT_DIR"' ;;
     opencode) printf '%s' 'opencode run --standalone --auto --title "$CFO_TITLE" ${CFO_MODEL:+-m "$CFO_MODEL"} "$CFO_PROMPT"' ;;
     *) return 1 ;;
   esac
@@ -596,7 +596,9 @@ start_crew() {   # offer a lane for each agent CLI on the current server
     if want opencode "  OpenCode with a free DeepSeek model (no account; a daily limit; no sandbox; the code goes to its provider)?" $d; then
       if inlist opencode "$have" && rsh "PATH=$(agent_path); opencode --version" 2>/dev/null | grep -Eq '(^|[^0-9.])v?([2-9]|[1-9][0-9])\.[0-9]'; then ok=1
       else install_opencode && ok=1 || { ok=0; warn "OpenCode was not installed on $S_ALIAS; try again with: cfo agent install opencode --on $S_ALIAS"; }; fi
-      [ $ok = 1 ] && { new_lane deepseek --agent opencode --takes medium; any=1; }
+      # Beside a local model it helps with small tasks; alone it is the whole crew.
+      t=medium; for l in $(lane_names); do [ ! -f "$LANE_DIR/$l.conf" ] || ! ( load_lane "$l"; [ "$L_KIND" = local ] ) || t=small; done
+      [ $ok = 1 ] && { new_lane deepseek --agent opencode --takes $t; any=1; }
     fi
   fi
   [ $any = 1 ] || say "  no crew on $S_ALIAS yet: install an agent CLI there and run 'cfo start' again (docs/SERVERS.md)"
@@ -739,14 +741,18 @@ cmd_use() {   # cfo use [NAME] — list the setups, or make NAME the project's a
 # lane's SLOTS); an api lane's SLOTS are one pool across servers (the provider's limit). A project lists the lanes it
 # accepts in LANES (.codefo/config or its setup); api lanes send the code to that provider.
 lane_names() { if ls "$LANE_DIR"/*.conf >/dev/null 2>&1; then for f in "$LANE_DIR"/*.conf; do basename "$f" .conf; done; else echo local; fi; }
+# What a lane takes unless told: a local model up to medium (~200 lines), a free cloud model only small tasks (its context and its
+# daily limit run out), a paid one anything.
+takes_default() { case "$1/$2" in local/*) echo medium ;; */opencode/*-free) echo small ;; *) echo large ;; esac; }
 load_lane() {   # sets L_MODEL L_SLOTS L_KIND L_LANECMD L_SERVERS for lane $1
   valid_id name "$1"
-  MODEL=""; SLOTS=1; KIND=local; LANE_CMD=""; LANE_SERVERS=""; AGENT=""; COMMIT=agent; TAKES=large
+  MODEL=""; SLOTS=1; KIND=local; LANE_CMD=""; LANE_SERVERS=""; AGENT=""; COMMIT=agent; TAKES=""
   if [ -f "$LANE_DIR/$1.conf" ]; then . "$LANE_DIR/$1.conf"
   elif [ "$1" != local ]; then die "no lane '$1' (cfo lanes; cfo lane add)"; fi
-  L_MODEL=$MODEL; L_SLOTS=$SLOTS; L_KIND=$KIND; L_LANECMD=$LANE_CMD; L_SERVERS=$LANE_SERVERS; L_AGENT=${AGENT:-kilo}; L_COMMIT=$COMMIT; L_TAKES=$TAKES
+  L_MODEL=$MODEL; L_SLOTS=$SLOTS; L_KIND=$KIND; L_LANECMD=$LANE_CMD; L_SERVERS=$LANE_SERVERS; L_AGENT=${AGENT:-kilo}; L_COMMIT=$COMMIT; L_TAKES=${TAKES:-$(takes_default "$KIND" "$MODEL")}
 }
-# A task's size: a line "Size: small|medium|large" in its file. A lane's TAKES is the largest size it is trusted with, so
+# A task's size: a line "Size: small|medium|large" in its file (~80 lines, ~200, more); without it, medium is assumed. A lane's
+# TAKES is the largest size it is trusted with. The local model is the first officer: it comes before every api lane, so
 # small work goes to light lanes and the strong ones stay free for what only they can do.
 size_rank() { case "$1" in small) echo 1 ;; medium) echo 2 ;; large) echo 3 ;; *) return 1 ;; esac; }
 task_size() {   # task_size FILE — small, medium, large, or nothing; a bad value is an error
@@ -761,6 +767,16 @@ task_kind() {   # task_kind FILE — one of KINDS, or nothing; a bad value is an
   [ -z "$k" ] || inlist "$k" "$KINDS" || die "$1: Kind is one of: $KINDS; not '$k'"
   printf '%s' "$k"
 }
+task_effort() {   # task_effort FILE — how long the model may think: low, medium, high, or nothing (the model's own default)
+  ef=$(sed -n 's/^[*_]*[Ee]ffort:[*_ ]*\([A-Za-z][A-Za-z]*\)[*_. ]*$/\1/p' "$1" | head -1 | tr 'A-Z' 'a-z')
+  case "$ef" in ''|low|medium|high) printf '%s' "$ef" ;; *) die "$1: Effort is low, medium or high, not '$ef'" ;; esac
+}
+# takes_effort — does the loaded lane pass the effort on? Kilo with a server's own model gets it in its settings (below, in
+# run_task); any other command has to use $CFO_EFFORT.
+takes_effort() {
+  case "${L_LANECMD:-$AGENT_CMD}" in *CFO_EFFORT*) return 0 ;; *kilo*) [ "$L_KIND" = local ] && case "$L_MODEL" in ?*/?*) return 0 ;; esac ;; esac
+  return 1
+}
 task_prefer() { sed -n 's/^[*_]*[Pp]refer:[*_ ]*//p' "$1" | head -1 | tr ',' ' ' | tr -cd 'A-Za-z0-9_ \n-'; }
 # lane_score LANE KIND — "SCORE good fixed bad, and the same three for KIND", from the captain's reviews (cfo rate) on any
 # project. good = 1, fixed = 1/2, bad = 0; a review of another kind counts a quarter. Two imaginary reviews of 0.7 start
@@ -772,24 +788,23 @@ lane_score() {
         w = same ? 1 : 0.25; n += w; s += w * p; c[v]++; if (same) d[v]++ }
       printf "%d %d %d %d %d %d %d\n", 100 * (s + 1.4) / (n + 2) + 0.5, c["good"], c["fixed"], c["bad"], d["good"], d["fixed"], d["bad"] }'
 }
-WEAK=40   # a lane that scores less at a kind of task comes after every other lane
-lanes_for() {   # lanes_for FILE — the project's lanes that take the task's size, best first: those the task prefers, then the
-  # tightest fit (so strong lanes stay free), then the best reviews at its kind, then the project's order
-  z=$(task_size "$1") && k=$(task_kind "$1") || return 1; pref=$(task_prefer "$1"); need=0
-  [ -z "$z" ] || need=$(size_rank "$z")
-  for l in $LANES; do ( load_lane "$l"; t=$(size_rank "$L_TAKES") || t=3; [ "$t" -ge "$need" ] || exit 0; [ "$need" -gt 0 ] || t=0
+WEAK=40   # a lane that scores less at a kind of task comes after the others of its group (local, cloud)
+lanes_for() {   # lanes_for FILE — the project's lanes that take the task's size, best first: those the task prefers, then
+  # the local models (free, private, no limit), then the tightest fit (so strong lanes stay free), then the best reviews at its kind, then the project's order
+  z=$(task_size "$1") && k=$(task_kind "$1") || return 1; pref=$(task_prefer "$1"); need=$(size_rank "${z:-medium}")
+  for l in $LANES; do ( load_lane "$l"; t=$(size_rank "$L_TAKES") || t=3; [ "$t" -ge "$need" ] || exit 0; cloud=1; [ "$L_KIND" != local ] || cloud=0
       i=0; at=99; for x in $pref; do i=$((i + 1)); [ "$x" != "$l" ] || { at=$i; break; }; done
       score=$(lane_score "$l" "$k"); score=${score%% *}; weak=0; [ "$score" -ge "$WEAK" ] || weak=1
-      echo "$at $weak $t $((100 - score)) $l" ); done | sort -s -n -k1,1 -k2,2 -k3,3 -k4,4 | cut -d' ' -f5
+      echo "$at $cloud $weak $t $((100 - score)) $l" ); done | sort -s -n -k1,1 -k2,2 -k3,3 -k4,4 -k5,5 | cut -d' ' -f6
 }
 # A lane whose provider ran out of quota rests for LIMIT_MINUTES, then takes tasks again: providers do not say when
 # their limit resets, and a lane that is still out costs one short failed start.
 lane_limited() { [ -n "$(find "$LIMIT_DIR/$1" -mmin "-$LIMIT_MINUTES" 2>/dev/null)" ]; }
 limited_lanes() { for l in $LANES; do lane_limited "$l" && printf '%s ' "$l"; done; true; }
 check_size() {   # check_size TASK FILE LANE — dies when no lane of the project may take the task
-  z=$(task_size "$2") && task_kind "$2" >/dev/null || exit 1
+  z=$(task_size "$2") && task_kind "$2" >/dev/null && task_effort "$2" >/dev/null || exit 1
   for l in $(task_prefer "$2"); do inlist "$l" "$LANES" || warn "task $1 prefers lane '$l', which this project does not accept (LANES='$LANES')"; done
-  [ -n "$3" ] || [ -n "$(lanes_for "$2")" ] || die "task $1 is $z and no lane here takes that (LANES='$LANES'): split it, do it yourself, or force one with --lane"
+  [ -n "$3" ] || [ -n "$(lanes_for "$2")" ] || die "task $1 is ${z:-medium (it has no Size line)} and no lane here takes that (LANES='$LANES'): split it into tasks of up to ~200 lines, or force a lane with --lane"
 }
 lane_fits() {   # lane_fits — may the loaded lane run on the current server? prints its capacity there
   [ -z "$L_SERVERS" ] || inlist "$S_ALIAS" "$L_SERVERS" || return 1
@@ -818,12 +833,12 @@ cmd_lane() {   # see LANE_USAGE
   case "${1:-}" in
     add)
       name=${2:?usage: $LANE_USAGE}; shift 2
-      model=""; slots=1; kind=""; cmd=""; servers=""; agent=""; oss=""; takes=large
+      model=""; slots=1; kind=""; cmd=""; servers=""; agent=""; oss=""; takes=""
       while [ $# -gt 0 ]; do case "$1" in --model) model=$2; shift 2 ;; --slots) slots=$2; shift 2 ;; --api) kind=api; shift ;;
         --local) kind=local; shift ;; --agent) agent=$2; shift 2 ;; --takes) takes=$2; shift 2 ;; --oss) oss=$2; shift 2 ;;
         --cmd) cmd=$2; shift 2 ;; --servers) servers=$2; shift 2 ;; *) die "unknown option $1" ;; esac; done
       valid_id name "$name"; valid_id int "$slots"; for s in $servers; do valid_id name "$s"; done
-      size_rank "$takes" >/dev/null || die "--takes is small, medium or large"
+      [ -z "$takes" ] || size_rank "$takes" >/dev/null || die "--takes is small, medium or large"
       case "$model" in *[!A-Za-z0-9._:/@-]*) die "invalid model '$model'" ;; esac
       if [ -n "$oss" ]; then
         [ "$agent" = codex ] || die "--oss needs --agent codex"
@@ -837,7 +852,7 @@ cmd_lane() {   # see LANE_USAGE
         # codex, claude and opencode use their provider's cloud model unless --oss: the code goes to that provider.
         [ -n "$kind" ] || { [ "$agent" = kilo ] && kind=local || kind=api; }
       fi
-      kind=${kind:-local}
+      kind=${kind:-local}; takes=${takes:-$(takes_default "$kind" "$model")}
       mkdir -p "$LANE_DIR"
       { printf '# CodeFO lane (cfo lane add). No keys here: they live on the servers (cfo secret).\n'
         printf 'MODEL=%s\nSLOTS=%s\nKIND=%s\nTAKES=%s\n' "$(q "$model")" "$slots" "$kind" "$takes"
@@ -847,7 +862,7 @@ cmd_lane() {   # see LANE_USAGE
         [ "$agent" = codex ] && printf 'COMMIT=cfo\n'
         [ -n "$cmd" ] && printf 'LANE_CMD=%s\n' "$(q "$cmd")"; } > "$LANE_DIR/$name.conf"
       rm -f "$LIMIT_DIR/$name"
-      say "lane $name: ${agent:-kilo} ${model:-(its default model)}, $slots slot(s), $kind${servers:+, on $servers}"
+      say "lane $name: ${agent:-kilo} ${model:-(its default model)}, $slots slot(s), $kind, up to $takes${servers:+, on $servers}"
       [ "$kind" = api ] && say "  an api lane sends the project's code to the model's provider: list it in LANES only where that is accepted"
       [ "$agent" = opencode ] && case "$model" in *-free) say "  free for a limited time, with a daily limit set by OpenCode; when it runs out, cfo wait moves the task to another lane of the project" ;; esac
       [ -z "$servers" ] && [ "$kind" = local ] && [ -n "$(server_names | sed -n 2p)" ] && say "  no --servers: it may run on any agent server of the setup"
@@ -876,9 +891,12 @@ cmd_secret() {   # cfo secret NAME [--on ALIAS] — read a value from stdin and 
 # ---- agents ----
 # pick LANE ON FILE — choose a lane and a server with a free slot, from fresh probes. Sets P_SERVER P_LANE.
 # Prefers, in order: the best lane for the task (lanes_for), a server whose model already answers, the most free slots.
+# AVOID is a lane to use only when no other is free (the one that just delivered nothing).
+AVOID=""; RETRIED=0
 pick() {
-  P_SERVER=""; P_LANE=""
-  for l in ${1:-$(lanes_for "$3")}; do
+  P_SERVER=""; P_LANE=""; order=${1:-$(lanes_for "$3")}
+  if [ -n "$AVOID" ] && [ -z "$1" ]; then order="$(printf '%s\n' $order | grep -vx "$AVOID") $(printf '%s\n' $order | grep -x "$AVOID")"; fi
+  for l in $order; do
     [ -n "$1" ] || ! lane_limited "$l" || continue
     load_lane "$l"
     if [ "$L_KIND" = api ]; then used=0
@@ -918,17 +936,26 @@ run_task() {
      { [ "$HOST" != local ] || [ -x "$HOME/$REMOTE_ROOT/llm/start.sh" ]; }; then
     rsh "$REMOTE_ROOT/llm/start.sh" >/dev/null 2>&1 || { unlock; die "the model failed to start on $P_SERVER (cfo server status --on $P_SERVER)"; }
   fi
+  effort=$(task_effort "$file"); kilo_model=""
+  if [ -n "$effort" ]; then
+    if ! takes_effort; then warn "lane $P_LANE does not pass the effort on: its model uses its default"; effort=""
+    else case "$L_CMD" in *CFO_EFFORT*) ;; *) kilo_model=$L_MODEL ;; esac; fi
+  fi
   sync_server >/dev/null || { unlock; die "sync with $P_SERVER failed"; }
   rcp "$file" "$PDIR/work/task-$task.md" || { unlock; die "cannot copy the task file to $P_SERVER"; }
   prompt=$(sed -e "s/@TASK@/$task/g" -e "s|@CONTEXT@|$CONTEXT_FILES|g" "$CFO_HOME/templates/agent_prompt.txt" | tr '\n' ' ')
   [ "$L_COMMIT" = cfo ] && prompt="$prompt Your sandbox cannot write .git: do not commit or push; CodeFO commits and pushes your changes when you end. Still run the gate and write the report."
-  rsh_in "cd $PDIR && TASK=$(q "$task") PROJECT=$(q "$NAME") LANE=$(q "$P_LANE") ALIAS=$(q "$P_SERVER") LLM_PORT=$LLM_PORT INSTANCES=$S_INSTANCES RUNNING=\$HOME/$REMOTE_ROOT/running SECRETS=\$HOME/$REMOTE_ROOT/secrets.env AGENT_PATH=$(agent_path) CFO_MAIN=$(q "$MAIN") CFO_SETUP=$(q "$SETUP") CFO_GATE=$(q "$GATE") CFO_PROMPT=$(q "$prompt") CFO_MODEL=$(q "$L_MODEL") CFO_AGENT_CMD=$(q "$L_CMD") CFO_COMMIT=$(q "$L_COMMIT") CFO_EMPTY=$EMPTY GIT_AUTHOR_NAME=$(q "$AGENT_NAME") GIT_AUTHOR_EMAIL=$(q "$AGENT_EMAIL") GIT_COMMITTER_NAME=$(q "$AGENT_NAME") GIT_COMMITTER_EMAIL=$(q "$AGENT_EMAIL") sh -s" <<'EOF' || { unlock; die "the agent did not start on $P_SERVER"; }
+  rsh_in "cd $PDIR && TASK=$(q "$task") PROJECT=$(q "$NAME") LANE=$(q "$P_LANE") ALIAS=$(q "$P_SERVER") LLM_PORT=$LLM_PORT INSTANCES=$S_INSTANCES RUNNING=\$HOME/$REMOTE_ROOT/running SECRETS=\$HOME/$REMOTE_ROOT/secrets.env AGENT_PATH=$(agent_path) CFO_MAIN=$(q "$MAIN") CFO_SETUP=$(q "$SETUP") CFO_GATE=$(q "$GATE") CFO_PROMPT=$(q "$prompt") CFO_MODEL=$(q "$L_MODEL") CFO_AGENT_CMD=$(q "$L_CMD") CFO_COMMIT=$(q "$L_COMMIT") CFO_EMPTY=$EMPTY CFO_EFFORT=$(q "$effort") KILO_MODEL=$(q "$kilo_model") GIT_AUTHOR_NAME=$(q "$AGENT_NAME") GIT_AUTHOR_EMAIL=$(q "$AGENT_EMAIL") GIT_COMMITTER_NAME=$(q "$AGENT_NAME") GIT_COMMITTER_EMAIL=$(q "$AGENT_EMAIL") sh -s" <<'EOF' || { unlock; die "the agent did not start on $P_SERVER"; }
 set -e
 PATH=$AGENT_PATH; export PATH
 proj=$(pwd); work=$(cd work && pwd); mkdir -p tasks "$RUNNING"
 # One worktree per task, so agents on several lanes work side by side.
 git -C repo fetch -q origin
-# An earlier attempt's commits move to attempt/$TASK: the new one starts from main and must be able to push agent/$TASK.
+# An earlier attempt moves to attempt/$TASK, with what it left uncommitted: the new one starts from main and must be able to
+# push agent/$TASK.
+if [ "$(git -C "tasks/$TASK" symbolic-ref -q HEAD 2>/dev/null)" = "refs/heads/agent/$TASK" ]; then
+  git -C "tasks/$TASK" add -A 2>/dev/null && { git -C "tasks/$TASK" diff --cached --quiet || git -C "tasks/$TASK" commit -q --no-verify -m "unfinished: $TASK (kept by CodeFO)"; } || true
+fi
 if [ -n "$(git -C repo rev-list -1 "origin/$CFO_MAIN..refs/heads/agent/$TASK" 2>/dev/null)" ]; then
   git -C repo push -q -f origin "refs/heads/agent/$TASK:refs/heads/attempt/$TASK"
   git -C repo push -q origin ":refs/heads/agent/$TASK" 2>/dev/null || true
@@ -946,7 +973,13 @@ rm -f "$work/agent-$TASK.end" "$work/agent-report-$TASK.md"
 CFO_TITLE="agent-$TASK"; CFO_SLOT=$k; CFO_LLM_PORT=$port; CFO_LLM_URL="http://127.0.0.1:$port/v1"
 CFO_PROJECT_DIR=$proj
 export GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL CFO_SLOT CFO_LLM_PORT CFO_LLM_URL CFO_PROJECT_DIR
-export CFO_TITLE CFO_PROMPT CFO_MODEL CFO_GATE CFO_COMMIT WORK="$work" CFO_TASK="$TASK" CFO_TASK_FILE="$work/task-$TASK.md" CFO_REPORT="$work/agent-report-$TASK.md"
+# Kilo ignores --variant for a model whose settings do not list it, so the effort goes in as an option of the model; Kilo merges
+# this with the server's own kilo.jsonc, and llama.cpp gets it as reasoning_effort.
+if [ -n "$KILO_MODEL" ]; then
+  KILO_CONFIG_CONTENT="{\"provider\":{\"${KILO_MODEL%%/*}\":{\"models\":{\"${KILO_MODEL#*/}\":{\"options\":{\"reasoningEffort\":\"$CFO_EFFORT\"}}}}}}"
+  export KILO_CONFIG_CONTENT
+fi
+export CFO_EFFORT CFO_TITLE CFO_PROMPT CFO_MODEL CFO_GATE CFO_COMMIT WORK="$work" CFO_TASK="$TASK" CFO_TASK_FILE="$work/task-$TASK.md" CFO_REPORT="$work/agent-report-$TASK.md"
 reg="$RUNNING/${PROJECT}__$TASK"
 # COMMIT=cfo: the agent cannot write .git (a sandbox), so its changes are committed here when it ends; then CodeFO
 # runs the gate itself on the committed branch (the agent's own run saw uncommitted files and maybe no network) and
@@ -960,13 +993,13 @@ check="if [ \$rc = 0 ] && [ ! -s '$CFO_REPORT' ] && [ -z \"\$(git --git-dir='$pr
 nohup sh -c "[ -f '$SECRETS' ] && . '$SECRETS'; $CFO_SETUP; $CFO_AGENT_CMD; rc=\$?; $post; $check; echo \$rc > '$work/agent-$TASK.end'; date +%s >> '$work/agent-$TASK.end'; rm -f '$reg'" \
   > "$work/agent-$TASK.log" 2>&1 &
 echo "$LANE $! $k" > "$reg"
-echo "agent started: $TASK on $ALIAS, lane $LANE, slot $k (server log: $work/agent-$TASK.log)"
+echo "agent started: $TASK on $ALIAS, lane $LANE, slot $k${CFO_EFFORT:+, effort $CFO_EFFORT} (server log: $work/agent-$TASK.log)"
 EOF
   mkdir -p "$STATE_DIR/$NAME"; case "$file" in /*) ;; *) file="$ROOT/$file" ;; esac
-  # PIN and ON are what --lane and --on asked for: a task moved to another lane keeps to them.
-  printf 'SERVER=%s\nLANE=%s\nPIN=%s\nON=%s\nFILE=%s\n' "$P_SERVER" "$P_LANE" "$lane" "$on" "$file" > "$STATE_DIR/$NAME/$task"
+  # PIN and ON are what --lane and --on asked for: a task moved to another lane keeps to them. RETRIED=1: the second try.
+  printf 'SERVER=%s\nLANE=%s\nPIN=%s\nON=%s\nFILE=%s\nRETRIED=%s\n' "$P_SERVER" "$P_LANE" "$lane" "$on" "$file" "${RETRIED:-0}" > "$STATE_DIR/$NAME/$task"
   unlock
-  printf '%s\t%s\t%s\tstarted\t%s@%s, %s spec lines\n' "$(date +%Y-%m-%dT%H:%M:%S)" "$NAME" "$task" "$P_LANE" "$P_SERVER" "$(wc -l < "$file" | tr -d ' ')" >> "$LEDGER"
+  printf '%s\t%s\t%s\tstarted\t%s@%s, %s spec lines%s\n' "$(date +%Y-%m-%dT%H:%M:%S)" "$NAME" "$task" "$P_LANE" "$P_SERVER" "$(wc -l < "$file" | tr -d ' ')" "${effort:+, effort $effort}" >> "$LEDGER"
   return 0
 }
 
@@ -1075,11 +1108,13 @@ cmd_wait() {   # cfo wait TASK... [--any] [--poll S] — prints each task the mo
     for task in $pending; do
       task_server "$task"
       v="miss_$(printf %s "$task" | tr -c 'A-Za-z0-9_\n' _)"
-      st=$(rsh "cd $PDIR/work 2>/dev/null || exit 3; if [ -f agent-$task.end ]; then $(limit_test "$task") && echo limit || echo end; elif [ -f agent-$task.start ]; then echo run; else echo none; fi" 2>/dev/null)
+      st=$(rsh "cd $PDIR/work 2>/dev/null || exit 3; if [ -f agent-$task.end ]; then $(limit_test "$task") && echo limit || { [ \"\$(head -1 agent-$task.end)\" = $EMPTY ] && echo empty || echo end; }; elif [ -f agent-$task.start ]; then echo run; else echo none; fi" 2>/dev/null)
       hint=0
-      if [ "$st" = limit ]; then
-        move_task "$task"
-        case $? in
+      if [ "$st" = limit ] || [ "$st" = empty ]; then
+        if [ "$st" = limit ]; then move_task "$task"; else retry_task "$task"; fi; moved=$?
+        [ "$st$moved" != empty1 ] || moved=3
+        case $moved in
+          3) st=end ;;
           0) eval "$v=0"; still="$still $task"; continue ;;   # it runs on another lane, or waits for a slot there
           1) st=end; hint=1 ;;
           *) st=failed ;;   # could not start there now: the server may be busy or away
@@ -1108,15 +1143,36 @@ cmd_wait() {   # cfo wait TASK... [--any] [--poll S] — prints each task the mo
 
 # empty_hint TASK — after a run that delivered nothing: what is left there, the next step, and a line in the ledger, since
 # there is no branch to fetch (and fetch is what records the others).
+empty_record() {   # empty_record TASK — 0 when it wrote the line, 1 when this run already has it
+  ! awk -F '\t' -v p="$NAME" -v t="$1" '$2 == p && $3 == t { x = $4 "," $5 } END { exit x !~ /^finished,.*nothing delivered$/ }' "$LEDGER" 2>/dev/null || return 1
+  printf '%s\t%s\t%s\tfinished\t%s@%s, exit %s, 0 min, nothing delivered\n' "$(date +%Y-%m-%dT%H:%M:%S)" "$NAME" "$1" "$(task_lane "$1")" "$S_ALIAS" "$EMPTY" >> "$LEDGER"
+}
 empty_hint() {
   left=$(rsh "cd $PDIR && [ \"\$(head -1 work/agent-$1.end)\" = $EMPTY ] || exit 0; cd tasks/$1 2>/dev/null && echo \"\$(git status --porcelain | wc -l) \$(git rev-list --count origin/$MAIN..HEAD)\" || echo 0 0" 2>/dev/null)
   [ -n "$left" ] || return 0
   set -- "$1" $left
-  [ "$2$3" = 00 ] || say "  it left $2 uncommitted file(s) and $3 commit(s) not pushed in $PDIR/tasks/$1 on $S_ALIAS; a new run deletes the uncommitted ones"
-  say "  nothing to review: run it again (cfo run $1), on another lane if it repeats; cfo log $1 shows why"
-  lane=$(task_lane "$1")
-  awk -F '\t' -v p="$NAME" -v t="$1" '$2 == p && $3 == t { x = $4 "," $5 } END { exit x !~ /^finished,.*nothing delivered$/ }' "$LEDGER" 2>/dev/null ||
-    printf '%s\t%s\t%s\tfinished\t%s@%s, exit %s, 0 min, nothing delivered\n' "$(date +%Y-%m-%dT%H:%M:%S)" "$NAME" "$1" "$lane" "$S_ALIAS" "$EMPTY" >> "$LEDGER"
+  [ "$2$3" = 00 ] || say "  it left $2 uncommitted file(s) and $3 commit(s) not pushed in $PDIR/tasks/$1 on $S_ALIAS; a new run keeps them as attempt/$1"
+  say "  it was tried twice: give it a smaller or more exact spec, or do it yourself; cfo log $1 shows why"
+  empty_record "$1" || true
+}
+# lane_worth FILE ON — nothing is free: is there a lane for the task worth waiting for?
+lane_worth() {
+  ( for l in $(lanes_for "$1"); do
+      lane_limited "$l" && continue; load_lane "$l"
+      for s in ${2:-$SERVERS}; do [ "$(fact "$s" state)" = up ] || continue; use_server "$s"; lane_fits >/dev/null && exit 0; done
+    done; exit 1 )
+}
+# retry_task TASK — a run that delivered nothing is tried once more without asking the captain: on another lane when one is
+# free, else on the same; with --lane, always on that one. 0 started, or waiting for a slot; 1 no second try; 2 the start failed.
+retry_task() {
+  f="$STATE_DIR/$NAME/$1"; [ -f "$f" ] && ! grep -q '^RETRIED=1' "$f" || return 1
+  from=$(sed -n 's/^LANE=//p' "$f"); pin=$(sed -n 's/^PIN=//p' "$f"); on=$(sed -n 's/^ON=//p' "$f"); file=$(sed -n 's/^FILE=//p' "$f")
+  [ -n "$from" ] && [ -f "$file" ] || return 1
+  ! empty_record "$1" || say "task $1: lane $from delivered nothing (no commits pushed, no report); trying once more"
+  ( AVOID=$from; RETRIED=1; run_task "$1" "$file" "$pin" "$on" ); rc=$?
+  [ $rc -ne 0 ] || return 0
+  [ $rc -eq 2 ] || return 2
+  [ -n "$pin" ] || lane_worth "$file" "$on"
 }
 # limit_test TASK — a shell condition for the server: the task ended without a report because its provider refused for
 # lack of quota. With exit 0 (it did deliver a branch) only the plain wordings count: a task may talk about quotas and forget its report.
@@ -1139,13 +1195,10 @@ move_task() {
     printf '%s\t%s\t%s\tlimit\t%s@%s out of quota\n' "$(date +%Y-%m-%dT%H:%M:%S)" "$NAME" "$1" "$from" "$S_ALIAS" >> "$LEDGER"
   fi
   [ -z "$pin" ] && [ -f "$file" ] || return 1
-  ( run_task "$1" "$file" "" "$on" ); rc=$?
+  ( RETRIED=$(sed -n 's/^RETRIED=//p' "$f"); run_task "$1" "$file" "" "$on" ); rc=$?
   [ $rc -ne 0 ] || return 0
   [ $rc -eq 2 ] || return 2
-  ( for l in $(lanes_for "$file"); do   # nothing free: is there a lane worth waiting for?
-      lane_limited "$l" && continue; load_lane "$l"
-      for s in ${on:-$SERVERS}; do [ "$(fact "$s" state)" = up ] || continue; use_server "$s"; lane_fits >/dev/null && exit 0; done
-    done; exit 1 )
+  lane_worth "$file" "$on"
 }
 
 cmd_fetch() {   # cfo fetch TASK
@@ -1213,7 +1266,7 @@ cmd_crew() {
   for l in $(lanes_for "$file"); do
     lane_room "$l"; first=${first:-$l}; [ $free -eq 0 ] || now=${now:-$l}
     score=$(lane_score "$l" "$kind"); score=${score%% *}; note=""
-    if inlist "$l" "$pref"; then note="; preferred by the task"; elif [ "$score" -lt "$WEAK" ]; then note="; weak at this: last"; fi
+    if inlist "$l" "$pref"; then note="; preferred by the task"; elif [ "$score" -lt "$WEAK" ]; then note="; weak at this"; fi
     lane_limited "$l" && note="$note; out of quota: resting"
     printf '  %-12s fit %-3s  up to %-6s  %s free of %s  %s%s\n' "$l" "$score" "$L_TAKES" "$free" "$cap" "$(reviews_of "$l" "$kind")" "$note"
   done

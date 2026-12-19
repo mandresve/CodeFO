@@ -6,11 +6,12 @@ spec more than anything else.
 
 ## Size
 
-Each spec says its size on a line of its own, `Size: small`, `medium` or `large`. CodeFO places it on the lightest lane
-whose `--takes` allows it (the table is in [CLAUDE.md](../CLAUDE.md#use-every-resource)). Without the line any lane may
-take it, in the order of `LANES`.
+Each spec says its size on a line of its own, `Size: small`, `medium` or `large`. CodeFO gives it to the local model
+first, and to other lanes whose `--takes` allows it when that one is busy (the table is in
+[CLAUDE.md](../CLAUDE.md#use-every-resource)). Without the line it counts as `medium`.
 
-- One feature or fix, about 150 changed lines plus tests, at most about 10 files of context.
+- One feature or fix, at most about 200 changed lines with its tests and about 10 files of context.
+- `small` (up to about 80 lines) is the only size free cloud models get: more would use up their context and daily limit.
 - If it needs more, split it, for example: the data and simulation first, then the UI, then the polish.
 - A task should take the model 10–40 minutes. If it takes longer, the spec left it exploring.
 
@@ -20,6 +21,13 @@ take it, in the order of `LANES`.
 size, CodeFO puts first the ones with the best reviews at that kind. `cfo crew <id>` shows the order and the reasons. If you
 know better, add `Prefer: <lane> <lane>` to the spec: those go first, in that order, when the project accepts them and they
 take the size. How the ranking works is in [SERVERS.md](SERVERS.md#who-is-best-for-a-task).
+
+## Effort
+
+`Effort: low`, `medium` or `high` on a line of its own says how long the model may think. Use `low` for mechanical work with a
+pattern to copy, `medium` for normal code, `high` for subtle logic. Without the line the model uses its own default, which for
+Qwen3.8 is its highest level. It reaches a local model through Kilo, and Codex and Claude Code; for a lane that cannot pass it
+on, `cfo run` says so.
 
 ## What a good spec contains
 

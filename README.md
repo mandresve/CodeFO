@@ -130,7 +130,10 @@ these numbers are in [docs/LESSONS.md](docs/LESSONS.md).
 ## 👥 Lanes: who is in the crew
 
 A **lane** is one kind of crew member: an agent CLI, a model and how many tasks it takes at once. A project lists
-the lanes it accepts, in order (`LANES` in `.codefo/config`); `cfo run` gives each task to the best one that is free.
+the lanes it accepts (`LANES` in `.codefo/config`); `cfo run` gives each task to the best one that is free.
+
+**Your local model is the first officer.** It is free, private and has no usage limit, so it gets every task up to about 200
+lines first. Free cloud models help with small tasks (about 80 lines) while it is busy. Anything bigger is split.
 
 ```sh
 # The server's model (default lane): Kilo CLI + llama.cpp, one slot per GPU
@@ -159,14 +162,15 @@ cfo lane add haiku --agent claude --model haiku --servers mac
 ```sh
 # OpenCode with its free DeepSeek model: no account, a daily limit, the code goes to its provider
 cfo agent install opencode --on default
-cfo lane add deepseek --agent opencode --takes medium --slots 2 --servers default
+cfo lane add deepseek --agent opencode --slots 2 --servers default
 ```
 
 **The right lane for each task.** A spec says `Size: small`, `medium` or `large`, a lane says the largest it `--takes`,
-and each task goes to the lightest lane that can do it. It also says its `Kind:` (tests, fix, docs…): between equals, the
+and each task goes to the local model first, then to the lightest lane that can do it. It also says its `Kind:` (tests, fix, docs…): between equals, the
 lane with the best reviews at that kind goes first. CodeFO proposes and the captain decides: `cfo crew <task>` ranks the crew
 with its reasons, `Prefer: <lane>` in the spec changes the order, and `cfo rate <task> good|fixed|bad` after each review
-teaches the ranking. A lane out of quota hands its task to the next one. `cfo plan` shows the captain what is free, how each lane has
+teaches the ranking. A lane out of quota hands its task to the next one, and a run
+that delivers nothing is tried once more. `Effort: low|medium|high` says how long the model may think. `cfo plan` shows the captain what is free, how each lane has
 done, what is ready to run and what would sit idle.
 
 ## 🧰 Commands
@@ -236,8 +240,8 @@ The reference setup is what CodeFO is polished on first. Every part of it can be
 | `templates/` | Per-project config, gate, `AGENTS.md`, task template and the agent's prompt |
 | `server/` | llama.cpp scripts (`llm/`), the Kilo config example, Rocky 8 setup |
 | `docs/` | Manual, guides, lessons, media |
-| `tests/test_cfo.sh` | End-to-end test: a throwaway "server" and a fake agent run the full loop, lanes and presets (56 checks) |
-| `tests/test_start.sh` | First contact: folders without git or in disorder, the guided setup, OpenCode, sizes, plan, lanes out of quota, the crew ranking (75 checks) |
+| `tests/test_cfo.sh` | End-to-end test: a throwaway "server" and a fake agent run the full loop, lanes, presets and empty runs (59 checks) |
+| `tests/test_start.sh` | First contact: folders without git or in disorder, the guided setup, OpenCode, sizes, plan, lanes out of quota, the crew ranking, effort (84 checks) |
 | `tests/test_multi.sh` | Several fake servers: setups, scheduling, queue, distributed farm, per-GPU instances, unmanaged models (56 checks) |
 
 ## 🛣️ Roadmap
@@ -253,6 +257,7 @@ The reference setup is what CodeFO is polished on first. Every part of it can be
 - [x] Tasks placed by size, and `cfo plan`
 - [x] Tasks moved to another lane when a provider runs out of quota
 - [x] The crew ranked for each task from the captain's reviews (`cfo crew`, `cfo rate`)
+- [x] The local model first, free cloud models as help, and the effort set per task
 - [ ] Optional farm backends (GNU parallel, Slurm)
 - [ ] Ledger reports: time and size per task, trends per model
 - [ ] Ready-made gates for common stacks (Make, CMake, npm, cargo, pytest)
