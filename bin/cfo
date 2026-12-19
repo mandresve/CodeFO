@@ -17,6 +17,8 @@ LEDGER="$CONF_DIR/ledger.tsv"
 SERVER_DIR="$CONF_DIR/servers"   # <alias>.conf per server, <alias>.facts from the last probe
 LANE_DIR="$CONF_DIR/lanes"
 STATE_DIR="$CONF_DIR/state"      # state/<project>/<task>: the server and lane of the task's last run
+LIMIT_DIR="$CONF_DIR/limits"     # limits/<lane>: touched when the lane's provider ran out of quota
+LIMIT_MINUTES=60                 # how long such a lane gets no new task, unless --lane asks for it
 
 # ---- defaults (machine config, then a server's file, then the project config override them) ----
 HOST=""                      # user@server, or "local" (everything runs on this machine: tests, a laptop-only setup)
@@ -757,6 +759,10 @@ lanes_for() {   # lanes_for SIZE — the project's lanes that take it, tightest 
   need=$(size_rank "$1")
   for l in $LANES; do ( load_lane "$l"; t=$(size_rank "$L_TAKES") || t=3; [ "$t" -lt "$need" ] || echo "$t $l" ); done | sort -s -n -k1,1 | cut -d' ' -f2
 }
+# A lane whose provider ran out of quota rests for LIMIT_MINUTES, then takes tasks again: providers do not say when
+# their limit resets, and a lane that is still out costs one short failed start.
+lane_limited() { [ -n "$(find "$LIMIT_DIR/$1" -mmin "-$LIMIT_MINUTES" 2>/dev/null)" ]; }
+limited_lanes() { for l in $LANES; do lane_limited "$l" && printf '%s ' "$l"; done; true; }
 check_size() {   # check_size TASK FILE LANE — dies when no lane of the project may take the task
   z=$(task_size "$2") || exit 1
   [ -n "$3" ] || [ -n "$(lanes_for "$z")" ] || die "task $1 is $z and no lane here takes that (LANES='$LANES'): split it, do it yourself, or force one with --lane"
@@ -779,7 +785,8 @@ cmd_lanes() {
       busy=$((busy + $(busy_on "$s" "$l"))); [ "$L_KIND" = local ] && cap=$((cap + c))
     done
     [ "$L_KIND" = api ] && cap=$L_SLOTS
-    printf '%-12s %-6s %-8s %s/%s busy  up to %-6s  %s\n' "$l" "$L_KIND" "$L_AGENT" "$busy" "$cap" "$L_TAKES" "${L_MODEL:-(agent CLI default)}"
+    note=""; lane_limited "$l" && note="  (out of quota: resting)"
+    printf '%-12s %-6s %-8s %s/%s busy  up to %-6s  %s%s\n' "$l" "$L_KIND" "$L_AGENT" "$busy" "$cap" "$L_TAKES" "${L_MODEL:-(agent CLI default)}" "$note"
   done
 }
 LANE_USAGE="cfo lane add NAME [--agent kilo|codex|claude|opencode] [--model M] [--oss ollama|lmstudio] [--slots N] [--takes SIZE] [--api|--local] [--servers 'a b'] [--cmd CMD] | cfo lane rm NAME"
@@ -815,12 +822,13 @@ cmd_lane() {   # see LANE_USAGE
         # Codex's sandbox keeps .git read-only even in a writable folder: CodeFO commits and pushes after it ends.
         [ "$agent" = codex ] && printf 'COMMIT=cfo\n'
         [ -n "$cmd" ] && printf 'LANE_CMD=%s\n' "$(q "$cmd")"; } > "$LANE_DIR/$name.conf"
+      rm -f "$LIMIT_DIR/$name"
       say "lane $name: ${agent:-kilo} ${model:-(its default model)}, $slots slot(s), $kind${servers:+, on $servers}"
       [ "$kind" = api ] && say "  an api lane sends the project's code to the model's provider: list it in LANES only where that is accepted"
-      [ "$agent" = opencode ] && case "$model" in *-free) say "  free for a limited time, with a daily limit set by OpenCode; when it runs out, run the task again on another lane" ;; esac
+      [ "$agent" = opencode ] && case "$model" in *-free) say "  free for a limited time, with a daily limit set by OpenCode; when it runs out, cfo wait moves the task to another lane of the project" ;; esac
       [ -z "$servers" ] && [ "$kind" = local ] && [ -n "$(server_names | sed -n 2p)" ] && say "  no --servers: it may run on any agent server of the setup"
       true ;;
-    rm) valid_id name "${2:-}"; rm -f "$LANE_DIR/$2.conf" && say "lane $2 removed" ;;
+    rm) valid_id name "${2:-}"; rm -f "$LANE_DIR/$2.conf" "$LIMIT_DIR/$2" && say "lane $2 removed" ;;
     *) die "usage: $LANE_USAGE" ;;
   esac
 }
@@ -847,6 +855,7 @@ cmd_secret() {   # cfo secret NAME [--on ALIAS] — read a value from stdin and 
 pick() {
   P_SERVER=""; P_LANE=""
   for l in ${1:-$(lanes_for "$3")}; do
+    [ -n "$1" ] || ! lane_limited "$l" || continue
     load_lane "$l"
     if [ "$L_KIND" = api ]; then used=0
       for s in $SERVERS; do used=$((used + $(busy_on "$s" "$l"))); done
@@ -891,6 +900,11 @@ PATH=$AGENT_PATH; export PATH
 proj=$(pwd); work=$(cd work && pwd); mkdir -p tasks "$RUNNING"
 # One worktree per task, so agents on several lanes work side by side.
 git -C repo fetch -q origin
+# An earlier attempt's commits move to attempt/$TASK: the new one starts from main and must be able to push agent/$TASK.
+if [ -n "$(git -C repo rev-list -1 "origin/$CFO_MAIN..refs/heads/agent/$TASK" 2>/dev/null)" ]; then
+  git -C repo push -q -f origin "refs/heads/agent/$TASK:refs/heads/attempt/$TASK"
+  git -C repo push -q origin ":refs/heads/agent/$TASK" 2>/dev/null || true
+fi
 git -C repo worktree remove --force "../tasks/$TASK" 2>/dev/null || rm -rf "tasks/$TASK"
 git -C repo worktree prune
 git -C repo worktree add -q -B "agent/$TASK" "../tasks/$TASK" "origin/$CFO_MAIN"
@@ -917,7 +931,9 @@ nohup sh -c "[ -f '$SECRETS' ] && . '$SECRETS'; $CFO_SETUP; $CFO_AGENT_CMD; rc=\
 echo "$LANE $! $k" > "$reg"
 echo "agent started: $TASK on $ALIAS, lane $LANE, slot $k (server log: $work/agent-$TASK.log)"
 EOF
-  mkdir -p "$STATE_DIR/$NAME"; printf 'SERVER=%s\nLANE=%s\n' "$P_SERVER" "$P_LANE" > "$STATE_DIR/$NAME/$task"
+  mkdir -p "$STATE_DIR/$NAME"; case "$file" in /*) ;; *) file="$ROOT/$file" ;; esac
+  # PIN and ON are what --lane and --on asked for: a task moved to another lane keeps to them.
+  printf 'SERVER=%s\nLANE=%s\nPIN=%s\nON=%s\nFILE=%s\n' "$P_SERVER" "$P_LANE" "$lane" "$on" "$file" > "$STATE_DIR/$NAME/$task"
   unlock
   printf '%s\t%s\t%s\tstarted\t%s@%s, %s spec lines\n' "$(date +%Y-%m-%dT%H:%M:%S)" "$NAME" "$task" "$P_LANE" "$P_SERVER" "$(wc -l < "$file" | tr -d ' ')" >> "$LEDGER"
   return 0
@@ -957,7 +973,8 @@ cmd_run() {   # cfo run TASK [task-file] [--lane LANE] [--on ALIAS] [--after 'A 
   fi
   check_size "$task" "$file" "$T_LANE"
   run_task "$task" "$file" "$T_LANE" "$T_ON"; rc=$?
-  [ $rc -eq 2 ] && die "no free slot on any lane this project accepts (LANES='$LANES', servers: $SERVERS): cfo lanes, cfo queue, or wait"
+  limited=$(limited_lanes)
+  [ $rc -eq 2 ] && die "no free slot on any lane this project accepts (LANES='$LANES', servers: $SERVERS${limited:+; out of quota: $limited}): cfo lanes, cfo queue, or wait"
   return $rc
 }
 
@@ -1012,6 +1029,7 @@ cmd_status() {   # cfo status [TASK]
 
 cmd_wait() {   # cfo wait TASK... [--any] [--poll S] — prints each task the moment it ends, in the order they end;
   # returns when all have ended, or with --any at the first one. Queued tasks not started yet are waited for.
+  # A task whose provider ran out of quota is moved to another lane and waited for there (move_task).
   # Meant for a background job: with --any the captain is woken per task and can fetch it while the rest run.
   any=0; rest=""
   for a in "$@"; do [ "$a" = --any ] && any=1 || rest="$rest $a"; done
@@ -1026,11 +1044,20 @@ cmd_wait() {   # cfo wait TASK... [--any] [--poll S] — prints each task the mo
     for task in $pending; do
       task_server "$task"
       v="miss_$(printf %s "$task" | tr -c 'A-Za-z0-9_\n' _)"
-      st=$(rsh "cd $PDIR/work 2>/dev/null || exit 3; if [ -f agent-$task.end ]; then echo end; elif [ -f agent-$task.start ]; then echo run; else echo none; fi" 2>/dev/null)
+      st=$(rsh "cd $PDIR/work 2>/dev/null || exit 3; if [ -f agent-$task.end ]; then $(limit_test "$task") && echo limit || echo end; elif [ -f agent-$task.start ]; then echo run; else echo none; fi" 2>/dev/null)
+      hint=0
+      if [ "$st" = limit ]; then
+        move_task "$task"
+        case $? in
+          0) eval "$v=0"; still="$still $task"; continue ;;   # it runs on another lane, or waits for a slot there
+          1) st=end; hint=1 ;;
+          *) st=failed ;;   # could not start there now: the server may be busy or away
+        esac
+      fi
       case "$st" in
         end)
           rsh "cd $PDIR/work; s=\$(cat agent-$task.start); e=\$(sed -n 2p agent-$task.end); echo \"task $task (\$(cat agent-$task.lane 2>/dev/null)@$S_ALIAS): finished, exit \$(head -1 agent-$task.end), \$(( (e-s)/60 )) min\""
-          quota_hint "$task"
+          [ $hint -eq 0 ] || say "  the provider's limit ran out before the task was done and it was not moved (no other lane takes it, or it was run with --lane): run it again later, or cfo run $task --lane ..."
           [ "$any" -eq 1 ] && return 0
           continue ;;
         run) eval "$v=0" ;;
@@ -1047,10 +1074,34 @@ cmd_wait() {   # cfo wait TASK... [--any] [--poll S] — prints each task the mo
   return 0
 }
 
-quota_hint() {   # a provider that refused for lack of quota ends a task early: say so, instead of a bare exit code
-  rsh "cd $PDIR/work; [ ! -f agent-report-$1.md ] && tail -n 15 agent-$1.log 2>/dev/null | grep -qiE 'FreeUsageLimit|usage limit|free usage|rate limit|quota|too many requests'" &&
-    say "  the provider's limit ran out before the task was done: run it again on another lane (cfo run $1 --lane ...), or later"
-  return 0
+# limit_test TASK — a shell condition for the server: the task ended without a report because its provider refused for
+# lack of quota. With exit 0 only the plain wordings count: a task may talk about quotas and forget its report.
+limit_test() {
+  cat <<EOF
+{ [ ! -f agent-report-$1.md ] && { w='FreeUsageLimit|usage limit|free usage'; [ "\$(head -1 agent-$1.end)" = 0 ] || w="\$w|rate.?limit|quota|too many requests"; tail -n 15 agent-$1.log 2>/dev/null | LC_ALL=C grep -qaiE "\$w"; }; }
+EOF
+}
+# move_task TASK — start a task again, from MAIN, on another lane of the project that takes its size. Only lanes in LANES
+# are used, so the code never reaches a provider the project did not accept; a task run with --lane stays where it was put.
+# 0 moved, or every lane that could take it is busy (try again); 1 no lane can take it; 2 the start failed.
+move_task() {
+  f="$STATE_DIR/$NAME/$1"; [ -f "$f" ] || return 1
+  from=$(sed -n 's/^LANE=//p' "$f"); pin=$(sed -n 's/^PIN=//p' "$f"); on=$(sed -n 's/^ON=//p' "$f"); file=$(sed -n 's/^FILE=//p' "$f")
+  [ -n "$from" ] && [ -f "$LANE_DIR/$from.conf" ] || return 1
+  ( load_lane "$from"; [ "$L_KIND" = api ] ) || return 1
+  if [ ! "$LIMIT_DIR/$from" -nt "$f" ]; then   # once per run, so waiting for a slot does not lengthen the rest
+    mkdir -p "$LIMIT_DIR"; touch "$LIMIT_DIR/$from"
+    say "task $1: lane $from is out of quota; it gets no new tasks for $LIMIT_MINUTES min"
+    printf '%s\t%s\t%s\tlimit\t%s@%s out of quota\n' "$(date +%Y-%m-%dT%H:%M:%S)" "$NAME" "$1" "$from" "$S_ALIAS" >> "$LEDGER"
+  fi
+  [ -z "$pin" ] && [ -f "$file" ] || return 1
+  ( run_task "$1" "$file" "" "$on" ); rc=$?
+  [ $rc -ne 0 ] || return 0
+  [ $rc -eq 2 ] || return 2
+  ( for l in $(lanes_for "$(task_size "$file")"); do   # nothing free: is there a lane worth waiting for?
+      lane_limited "$l" && continue; load_lane "$l"
+      for s in ${on:-$SERVERS}; do [ "$(fact "$s" state)" = up ] || continue; use_server "$s"; lane_fits >/dev/null && exit 0; done
+    done; exit 1 )
 }
 
 cmd_fetch() {   # cfo fetch TASK
@@ -1098,12 +1149,12 @@ cmd_plan() {
     load_lane "$l"; busy=0; cap=0
     for s in $SERVERS; do [ "$(fact "$s" state)" = up ] || continue; use_server "$s"; c=$(lane_fits) || continue
       busy=$((busy + $(busy_on "$s" "$l"))); [ "$L_KIND" = api ] && cap=$L_SLOTS || cap=$((cap + c)); done
-    free=$((cap - busy)); [ $free -gt 0 ] || free=0; freeall=$((freeall + free))
+    free=$((cap - busy)); [ $free -gt 0 ] && ! lane_limited "$l" || free=0; freeall=$((freeall + free))
     # The record: the last result of each task on this lane, on any project.
     rec=$([ -f "$LEDGER" ] && awk -F '\t' -v l="$l" '$4 == "finished" && index($5, l "@") == 1 { r[$2 "/" $3] = $5 }
       END { for (k in r) { n++; if (r[k] ~ /exit 0,/) ok++; m = r[k]; sub(/.*exit [0-9]+, /, "", m); t += m + 0 }
         if (n) printf "%d of %d tasks ended well, %d min on average", ok, n, t / n }' "$LEDGER")
-    printf '  %-14s %s free of %s   up to %-6s  %s\n' "$l" "$free" "$cap" "$L_TAKES" "${rec:-no record yet}"
+    printf '  %-14s %s free of %s   up to %-6s  %s\n' "$l" "$free" "$cap" "$L_TAKES" "${rec:-no record yet}$(lane_limited "$l" && echo '; out of quota: resting')"
   done
   say "farm"; for s in $FARM_SERVERS; do [ "$(fact "$s" state)" = up ] && use_server "$s" && has_role farm && printf '  %-14s %s cpus, load %s\n' "$s" "$(fact "$s" cpus)" "$(fact "$s" load)"; done
   say "tasks not run yet"; ready=""; nready=0; n=0

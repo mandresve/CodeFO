@@ -65,7 +65,8 @@ free slots, each lane's record, the farm's CPUs, the specs that are ready and th
 5. **Use the CPUs too.** Full suites, sweeps and benchmarks go to `cfo farm` while the models write.
 6. **Skip delegation when it costs more.** A change you can make in a couple of minutes is shorter than its spec.
 7. **Learn from the record.** A lane that fails a size twice gets smaller tasks (`cfo lane add ... --takes small`); one
-   that never fails can be trusted with more. A provider's limit ran out (`cfo wait` says so): use another lane.
+   that never fails can be trusted with more. A provider's limit ran out: `cfo wait` moves the task to
+   another lane of `LANES` by itself, unless you chose the lane with `--lane`.
 8. **Privacy first.** Placement never overrides it: only lanes in the project's `LANES` get its code.
 
 ## Rules

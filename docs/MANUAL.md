@@ -326,7 +326,7 @@ captain uses the same commands.
 | Tests pass on your machine but fail on the server | A toolchain difference. Set `SETUP` in `.codefo/config`, or make the gate run a server-safe subset |
 | `This folder is not under git yet` | Run `cfo init` and accept, or `cfo init --yes` |
 | `task X is large and no lane here takes that` | Split it, or allow a stronger lane in `LANES` |
-| `the provider's limit ran out` | A free or metered lane is out of quota: run the task again with `--lane` |
+| `the provider's limit ran out` | A free or metered lane is out of quota and no other lane in `LANES` takes the task's size (or it was run with `--lane`): run it again later, or with another `--lane` |
 | `cfo: command not found` | The link isn't on `PATH`. Run `ln -s <CodeFO>/bin/cfo ~/.local/bin/cfo` |
 
 ## 9. Uninstall

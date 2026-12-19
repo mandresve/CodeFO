@@ -60,6 +60,7 @@ cat > "$T/pack/package/bin/opencode" <<'E2'
 #!/bin/sh
 [ "$1" = --version ] && { echo "opencode v2.9.9"; exit 0; }
 [ -z "${FAKE_QUOTA:-}" ] || { echo "Error: Free usage limit reached"; exit 1; }
+[ ! -f "$HOME/quota-$CFO_TASK" ] || [ "$1" = strong ] || { echo half > half.txt; git add -A; git commit -qm half; git push -q -u origin "agent/$CFO_TASK"; echo "Error: Free usage limit reached"; exit 1; }
 echo "$*" > "ran-$CFO_TASK.txt"; git add -A; git commit -qm work; git push -q -u origin "agent/$CFO_TASK"
 echo "# report" > "$CFO_REPORT"
 E2
@@ -103,8 +104,36 @@ check "a large one goes to the strong lane" '"$CFO" run l1 | grep -q "lane stron
 check "the opencode preset passes the model and the prompt" 'git show codefo/agent/s1:ran-s1.txt | grep -q -- "run --standalone --auto --title agent-s1 -m opencode/deepseek-v4.1-flash-free You are"'
 out=$("$CFO" plan)
 check "plan shows the lane's record and drops what ran" 'printf "%s\n" "$out" | grep "^  deepseek" | grep -q "1 of 1 tasks ended well" && printf "%s\n" "$out" | grep -q "next: cfo queue m1$"'
-FAKE_QUOTA=1 "$CFO" run m1 >/dev/null
-check "wait explains a provider's limit" '"$CFO" wait m1 --poll 1 | grep -q "limit ran out"'
+
+# ---- a provider out of quota: the task moves to another lane the project accepts ----
+LIM="$CODEFO_CONFIG_DIR/limits"; LG="$CODEFO_CONFIG_DIR/ledger.tsv"
+FAKE_QUOTA=1 "$CFO" run m1 --lane deepseek >/dev/null; out=$("$CFO" wait m1 --poll 1)
+check "a task put on a lane with --lane stays there, and wait explains the limit" 'printf "%s" "$out" | grep -q "limit ran out" && ! printf "%s" "$out" | grep -q "agent started"'
+check "the lane rests: lanes and plan say so" '"$CFO" lanes | grep "^deepseek" | grep -q "out of quota" && "$CFO" plan | grep "^  deepseek" | grep -q "0 free.*out of quota"'
+check "a new small task goes past the resting lane" '"$CFO" run s1 | grep -q "lane strong"'
+check "--lane still reaches it" '"$CFO" wait s1 --poll 1 >/dev/null; "$CFO" run s1 --lane deepseek | grep -q "lane deepseek"'
+"$CFO" wait s1 --poll 1 >/dev/null
+touch -t 202001010000 "$LIM/deepseek"
+check "after the rest the lane takes tasks again" '! "$CFO" lanes | grep -q "out of quota"'
+touch "$HOME/quota-m1"; "$CFO" run m1 >"$T/m1.out"; out=$("$CFO" wait m1 --poll 1)
+check "without --lane wait moves the task and waits for it there" 'grep -q "lane deepseek" "$T/m1.out" && printf "%s" "$out" | grep -q "agent started: m1 .*lane strong" && printf "%s" "$out" | grep -q "task m1 (strong@here): finished, exit 0"'
+"$CFO" fetch m1 >/dev/null
+check "the second attempt starts from main and its branch is the one fetched" 'git cat-file -e codefo/agent/m1:ran-m1.txt 2>/dev/null || git cat-file -e codefo-here/agent/m1:ran-m1.txt; ! git cat-file -e codefo/agent/m1:half.txt 2>/dev/null'
+check "the first attempt's commits are kept" 'git -C "$HOME/codefo/projects/shop/origin.git" cat-file -e attempt/m1:half.txt'
+check "the ledger records the limit" 'grep -q "m1.limit.deepseek@here" "$LG"'
+"$CFO" lane add deepseek --agent opencode --takes medium >/dev/null
+check "adding the lane again ends its rest" '! "$CFO" lanes | grep -q "out of quota"'
+"$CFO" lane add weak --cmd "$HOME/codefo/opencode/bin/opencode strong" --takes small >/dev/null
+"$CFO" lane add away --cmd "$HOME/codefo/opencode/bin/opencode strong" --api --servers nowhere >/dev/null
+sed -i.bak "s/^LANES=.*/LANES='weak deepseek away'/" .codefo/config; rm -f .codefo/config.bak; git commit -qam lanes
+"$CFO" run m1 >/dev/null; "$CFO" wait m1 --poll 1 >"$T/m1.out" & wpid=$!
+n=0; while kill -0 $wpid 2>/dev/null && [ $n -lt 30 ]; do sleep 1; n=$((n + 1)); done; kill $wpid 2>/dev/null
+check "no lane for its size, or only on a server that is not there: wait ends, and never uses a lane outside LANES" 'grep -q "no other lane takes it" "$T/m1.out" && ! grep -q "agent started" "$T/m1.out"'
+"$CFO" lane add deepseek --agent opencode --takes medium >/dev/null
+"$CFO" lane add slow --cmd "sleep 4; $HOME/codefo/opencode/bin/opencode strong" --api --takes medium >/dev/null
+sed -i.bak "s/^LANES=.*/LANES='deepseek slow'/" .codefo/config; rm -f .codefo/config.bak; git commit -qam lanes
+"$CFO" run s1 --lane slow >/dev/null; "$CFO" run m1 >/dev/null; out=$("$CFO" wait m1 --poll 1)
+check "with every other lane busy the task waits for a slot" 'printf "%s" "$out" | grep -q "task m1 (slow@here): finished, exit 0" && [ "$(printf "%s\n" "$out" | grep -c "is out of quota")" = 1 ]'
 
 # ---- a person answering; another project with the same name ----
 mkdir -p "$T/other/shop"; cd "$T/other/shop" || exit 1; echo x > x

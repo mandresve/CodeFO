@@ -229,7 +229,7 @@ The reference setup is what CodeFO is polished on first. Every part of it can be
 | `server/` | llama.cpp scripts (`llm/`), the Kilo config example, Rocky 8 setup |
 | `docs/` | Manual, guides, lessons, media |
 | `tests/test_cfo.sh` | End-to-end test: a throwaway "server" and a fake agent run the full loop, lanes and presets (51 checks) |
-| `tests/test_start.sh` | First contact: folders without git or in disorder, the guided setup, OpenCode, sizes, plan (51 checks) |
+| `tests/test_start.sh` | First contact: folders without git or in disorder, the guided setup, OpenCode, sizes, plan, lanes out of quota (62 checks) |
 | `tests/test_multi.sh` | Several fake servers: setups, scheduling, queue, distributed farm, per-GPU instances, unmanaged models (56 checks) |
 
 ## 🛣️ Roadmap

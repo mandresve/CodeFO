@@ -112,9 +112,17 @@ The machine you work on can be a server too: `cfo server add mac local --roles a
   --takes medium --slots 2 --servers lab1`. It uses DeepSeek V4.1 Flash through OpenCode Zen: no account or key. It is an
   api lane: the code goes to OpenCode and its provider, which state zero retention and no training on it (their
   [terms](https://opencode.ai/v2/docs/console/models/), checked 2026-12-18). It is free "for a limited time", with a daily
-  limit that is not published; when it runs out, `cfo wait` says so and the task must be run again on another lane. The free
+  limit that is not published; when it runs out, `cfo wait` moves the task to another lane (below). The free
   models only work inside OpenCode v2. `--auto` runs commands without a sandbox: prefer a server to your own machine.
   `--model provider/model` uses any other model OpenCode has.
+- **More free models:** `opencode models` lists them (the ids that end in `-free`). Each can be a lane of its own:
+  `cfo lane add muse --agent opencode --model opencode/muse-ember-1.1-free --takes medium --servers lab1`. Read each model's
+  data terms first: some keep the code or train on it. Whether they share one daily limit is not published.
+- **Out of quota:** when an api lane's provider refuses for lack of quota, `cfo wait` starts the task again, from main, on
+  another lane that takes its size, and waits for it there. The lane gets no new tasks for 60 minutes (`LIMIT_MINUTES` in
+  `~/.config/codefo/config`); `cfo lanes` and `cfo plan` show it resting. Only lanes in the project's `LANES` are used, and a
+  task run with `--lane` is never moved. Commits of the first attempt stay on the server as `attempt/<task>`; what it had not
+  committed is lost.
 - **Sizes:** `--takes small|medium|large` is the largest task a lane is trusted with (default `large`). A spec with a
   `Size:` line goes to the lightest lane that takes it, so strong lanes stay free for large tasks. `--lane` overrides it.
 - `cfo secret NAME` stores a key on every server of the setup (or `--on <alias>`).
