@@ -178,6 +178,11 @@ printf '#!/bin/sh\necho "cfg=$KILO_CONFIG_CONTENT effort=$CFO_EFFORT" > "$CFO_RE
 sed -i.bak "s/^LANES=.*/LANES='kil free'/" .codefo/config; rm -f .codefo/config.bak
 printf 'Size: small\nEffort: low\n' > .codefo/tasks/ef.md
 check "the effort reaches a local model through Kilo's settings" '"$CFO" run ef | grep -q "effort low" && "$CFO" wait ef --poll 1 >/dev/null && grep -qF "cfg={\"provider\":{\"llama\":{\"models\":{\"q-1.5\":{\"options\":{\"reasoningEffort\":\"low\"}}}}}} effort=low" "$HOME/codefo/projects/shop/work/agent-report-ef.md"'
+mkdir -p "$T/fakebin"; printf '#!/bin/sh\ncase "$*" in *apply-template*xhigh*) echo "{\\"prompt\\":1}" ;; *apply-template*) exit 22 ;; *) exec /usr/bin/curl "$@" ;; esac\n' > "$T/fakebin/curl"; chmod +x "$T/fakebin/curl"
+eff() { sed -n 's/.*effort=//p' "$HOME/codefo/projects/shop/work/agent-report-ef.md"; }
+printf 'Size: small\nEffort: high\n' > .codefo/tasks/ef.md
+check "high is the highest level the model accepts" 'CFO_SYSTEM_BIN="$T/none" PATH="$T/fakebin:$PATH" "$CFO" run ef >/dev/null && "$CFO" wait ef --poll 1 >/dev/null && [ "$(eff)" = xhigh ]'
+check "and high where the model server cannot tell" '"$CFO" run ef >/dev/null && "$CFO" wait ef --poll 1 >/dev/null && [ "$(eff)" = high ]'
 check "without the line the model keeps its default" '"$CFO" run k3 --lane kil >/dev/null; "$CFO" wait k3 --poll 1 >/dev/null; grep -qx "cfg= effort=" "$HOME/codefo/projects/shop/work/agent-report-k3.md"'
 check "a lane that cannot pass it on says so" '"$CFO" run ef --lane free 2>&1 | grep -q "does not pass the effort on"; "$CFO" wait ef --poll 1 >/dev/null'
 check "codex and claude get it as a flag" '"$CFO" lane add cl --agent claude >/dev/null; grep -q "model_reasoning_effort=" "$CODEFO_CONFIG_DIR/lanes/paid.conf" && grep -q -- "--effort" "$CODEFO_CONFIG_DIR/lanes/cl.conf"'

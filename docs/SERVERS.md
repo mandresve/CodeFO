@@ -125,8 +125,8 @@ The machine you work on can be a server too: `cfo server add mac local --roles a
   it had not committed.
 - **Nothing delivered:** a run that ends with exit 0 but no commits and no report is a failure. `cfo wait` tries it once more,
   on another lane when one is free (with `--lane`, on the same), and tells the captain only if that fails too.
-- **Effort:** a spec's `Effort: low|medium|high` reaches a local model through Kilo (as llama.cpp's `reasoning_effort`; the
-  model's chat template must know the level) and Codex and Claude Code as a flag. Lanes of those two made before 0.7.0 need
+- **Effort:** a spec's `Effort: low|medium|high` reaches a local model through Kilo (as llama.cpp's `reasoning_effort`; `high`
+  becomes the highest level the model's chat template accepts) and Codex and Claude Code as a flag. Lanes of those two made before 0.7.0 need
   `cfo lane add` again. A `--cmd` of your own can use `$CFO_EFFORT`.
 - **Sizes:** `--takes small|medium|large` is the largest task a lane is trusted with . By default a
   local model takes `medium` (~200 lines), a free cloud model only `small` (~80), a paid one `large`. `--lane` overrides it.

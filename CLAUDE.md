@@ -78,7 +78,7 @@ free slots, each lane's record, the farm's CPUs, the specs that are ready and th
    a lane with `--lane` (that task is then never moved). Try a lane without reviews on a small task first.
 
    **How hard it thinks.** You may add `Effort: low|medium|high`. `low` for mechanical work with a pattern to copy, `medium` for
-   normal code, `high` for subtle logic. Without the line the model uses its default (Qwen3.8: its highest). If a `low` task
+   normal code, `high` for subtle logic (always the most the model can do). Without the line the model uses its default (Qwen3.8: its highest). If a `low` task
    comes back wrong, raise the effort before you change the lane.
 
    Complexity counts more than lines: concurrency, parsing, money, all-or-nothing state or a vague rule raise it one size.

@@ -976,6 +976,11 @@ export GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL C
 # Kilo ignores --variant for a model whose settings do not list it, so the effort goes in as an option of the model; Kilo merges
 # this with the server's own kilo.jsonc, and llama.cpp gets it as reasoning_effort.
 if [ -n "$KILO_MODEL" ]; then
+  # high is the most the model can do: the highest level its chat template accepts (llama.cpp refuses the others).
+  if [ "$CFO_EFFORT" = high ]; then for l in max xhigh; do
+    curl -sf -m 5 "${CFO_LLM_URL%/v1}/apply-template" -H 'Content-Type: application/json' \
+      -d "{\"messages\":[{\"role\":\"user\",\"content\":\"x\"}],\"reasoning_effort\":\"$l\"}" 2>/dev/null | grep -q '"prompt"' && { CFO_EFFORT=$l; break; }
+  done; fi
   KILO_CONFIG_CONTENT="{\"provider\":{\"${KILO_MODEL%%/*}\":{\"models\":{\"${KILO_MODEL#*/}\":{\"options\":{\"reasoningEffort\":\"$CFO_EFFORT\"}}}}}}"
   export KILO_CONFIG_CONTENT
 fi

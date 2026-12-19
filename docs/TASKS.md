@@ -25,7 +25,8 @@ take the size. How the ranking works is in [SERVERS.md](SERVERS.md#who-is-best-f
 ## Effort
 
 `Effort: low`, `medium` or `high` on a line of its own says how long the model may think. Use `low` for mechanical work with a
-pattern to copy, `medium` for normal code, `high` for subtle logic. Without the line the model uses its own default, which for
+pattern to copy, `medium` for normal code, `high` for subtle logic: with a local model
+it is always the highest level the model has (`xhigh` in Qwen3.8; CodeFO asks llama.cpp). Without the line the model uses its own default, which for
 Qwen3.8 is its highest level. It reaches a local model through Kilo, and Codex and Claude Code; for a lane that cannot pass it
 on, `cfo run` says so.
 
