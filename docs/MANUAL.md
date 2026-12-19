@@ -258,6 +258,8 @@ If a task fails twice, write it yourself and make the next spec smaller.
   ```
 - **Use the model directly.** `cfo server tunnel` puts the model's API at `http://127.0.0.1:8080/v1` on your machine.
 - **Measure.** `cfo ledger` shows every task with its duration and size. Use it to size specs.
+- **Rate what you review.** `cfo rate <task> good|fixed|bad "why"`; `cfo crew` shows who is good at what, and `cfo crew <task>`
+  who is best for that task.
 - **Maintain.**
   - After a server reboot, `cfo run` restarts the model by itself, or run `cfo server up`.
   - Delete old runs in `~/codefo/projects/*/farm/`.

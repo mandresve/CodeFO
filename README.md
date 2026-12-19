@@ -36,12 +36,15 @@ the tests on its own branch, and the work must pass a gate before the captain se
 > **Why?** Frontier-model tokens are your scarcest resource. Typing boilerplate, wiring data, adding tests and
 > waiting for builds don't need them. Spend them on judgement, and let your own hardware do the rest.
 
+> **The golden rule.** The captain saves as many tokens as it can; the crew does the heavy work. It never changes, and every
+> feature of CodeFO has to serve it.
+
 <table>
 <tr>
 <td width="33%" valign="top">
 
 ### 🧠 Delegate code
-`cfo run <task>` sends a written spec to the first free lane: Qwen 27B on an RTX 4090, Codex on your laptop, an
+`cfo run <task>` sends a written spec to the best free lane for it: Qwen 27B on an RTX 4090, Codex on your laptop, an
 API model. It codes on `agent/<task>`, passes the gate, pushes the branch and writes a report.
 
 </td>
@@ -127,7 +130,7 @@ these numbers are in [docs/LESSONS.md](docs/LESSONS.md).
 ## 👥 Lanes: who is in the crew
 
 A **lane** is one kind of crew member: an agent CLI, a model and how many tasks it takes at once. A project lists
-the lanes it accepts, in order (`LANES` in `.codefo/config`); `cfo run` takes the first free slot.
+the lanes it accepts, in order (`LANES` in `.codefo/config`); `cfo run` gives each task to the best one that is free.
 
 ```sh
 # The server's model (default lane): Kilo CLI + llama.cpp, one slot per GPU
@@ -160,7 +163,10 @@ cfo lane add deepseek --agent opencode --takes medium --slots 2 --servers defaul
 ```
 
 **The right lane for each task.** A spec says `Size: small`, `medium` or `large`, a lane says the largest it `--takes`,
-and each task goes to the lightest lane that can do it. `cfo plan` shows the captain what is free, how each lane has
+and each task goes to the lightest lane that can do it. It also says its `Kind:` (tests, fix, docs…): between equals, the
+lane with the best reviews at that kind goes first. CodeFO proposes and the captain decides: `cfo crew <task>` ranks the crew
+with its reasons, `Prefer: <lane>` in the spec changes the order, and `cfo rate <task> good|fixed|bad` after each review
+teaches the ranking. A lane out of quota hands its task to the next one. `cfo plan` shows the captain what is free, how each lane has
 done, what is ready to run and what would sit idle.
 
 ## 🧰 Commands
@@ -181,6 +187,8 @@ done, what is ready to run and what would sit idle.
 | **Project** | `cfo init [name] [--yes]` | Prepare any folder: git if missing, `.codefo/` (config, gate, tasks), `AGENTS.md`, sync |
 | | `cfo sync` · `cfo gate` | Push `main` to the server · run the gate locally |
 | **Plan** | `cfo plan` | Free slots, each lane's record, farm CPUs, the specs ready to run, idle slots |
+| **Crew** | `cfo crew [task]` | Who is best for a task and why; without a task, what each lane is good at |
+| | `cfo rate <task> good\|fixed\|bad [note]` | Your verdict after the review; the ranking learns from it |
 | **Agent** | `cfo run <task> [file] [--on alias]` | Start an agent on the server with a free slot |
 | | `cfo queue <task>...` | Start each task as soon as a slot frees up (background) |
 | | `cfo queue <task>...` | Start each as slots free; a spec line `Depends on: <id>` holds it until that task is merged (independent tasks run in parallel) |
@@ -229,7 +237,7 @@ The reference setup is what CodeFO is polished on first. Every part of it can be
 | `server/` | llama.cpp scripts (`llm/`), the Kilo config example, Rocky 8 setup |
 | `docs/` | Manual, guides, lessons, media |
 | `tests/test_cfo.sh` | End-to-end test: a throwaway "server" and a fake agent run the full loop, lanes and presets (51 checks) |
-| `tests/test_start.sh` | First contact: folders without git or in disorder, the guided setup, OpenCode, sizes, plan, lanes out of quota (62 checks) |
+| `tests/test_start.sh` | First contact: folders without git or in disorder, the guided setup, OpenCode, sizes, plan, lanes out of quota, the crew ranking (75 checks) |
 | `tests/test_multi.sh` | Several fake servers: setups, scheduling, queue, distributed farm, per-GPU instances, unmanaged models (56 checks) |
 
 ## 🛣️ Roadmap
@@ -243,8 +251,10 @@ The reference setup is what CodeFO is polished on first. Every part of it can be
 - [x] Speculative decoding for the managed model, with `cfo server bench`
 - [x] Guided setup, projects without git, and a free model to start with
 - [x] Tasks placed by size, and `cfo plan`
+- [x] Tasks moved to another lane when a provider runs out of quota
+- [x] The crew ranked for each task from the captain's reviews (`cfo crew`, `cfo rate`)
 - [ ] Optional farm backends (GNU parallel, Slurm)
-- [ ] Ledger reports: time and size per task, success rate per model
+- [ ] Ledger reports: time and size per task, trends per model
 - [ ] Ready-made gates for common stacks (Make, CMake, npm, cargo, pytest)
 
 ---

@@ -135,6 +135,34 @@ sed -i.bak "s/^LANES=.*/LANES='deepseek slow'/" .codefo/config; rm -f .codefo/co
 "$CFO" run s1 --lane slow >/dev/null; "$CFO" run m1 >/dev/null; out=$("$CFO" wait m1 --poll 1)
 check "with every other lane busy the task waits for a slot" 'printf "%s" "$out" | grep -q "task m1 (slow@here): finished, exit 0" && [ "$(printf "%s\n" "$out" | grep -c "is out of quota")" = 1 ]'
 
+# ---- who is best for a task: size, the captain's reviews by kind, and what the task prefers ----
+for l in ana bob; do "$CFO" lane add $l --cmd "$HOME/codefo/opencode/bin/opencode strong" --takes medium >/dev/null; done
+"$CFO" lane add big --cmd "$HOME/codefo/opencode/bin/opencode strong" --takes large >/dev/null
+sed -i.bak "s/^LANES=.*/LANES='big ana bob'/" .codefo/config; rm -f .codefo/config.bak
+for t in k1 k2 k3 k4; do printf 'Size: small\nKind: tests\n' > .codefo/tasks/$t.md; done; printf 'Size: small\nKind: docs\n' > .codefo/tasks/kd.md
+git add -A; git commit -qm crew
+order() { "$CFO" crew "$1" | sed -n 's/^  \([a-z]*\) .*fit.*/\1/p' | tr '\n' ' '; }
+check "without reviews: the tightest fit, then the project's order" '[ "$(order k1)" = "ana bob big " ]'
+"$CFO" run k1 --lane bob >/dev/null; "$CFO" run k2 --lane ana >/dev/null; "$CFO" wait k1 k2 --poll 1 >/dev/null
+check "fetch asks for the verdict" '"$CFO" fetch k1 | grep -q "cfo rate k1"'
+check "rate refuses a bad verdict and a task that never ran" '! "$CFO" rate k1 great >/dev/null 2>&1 && ! "$CFO" rate k4 good >/dev/null 2>&1'
+check "rate records the lane, the size, the kind and the note" '"$CFO" rate k1 good "all of it" >/dev/null && grep -q "rated.bob@here, good, small, tests, all of it" "$LG"'
+check "a good review puts the lane first" '[ "$(order k3)" = "bob ana big " ] && "$CFO" crew k3 | grep -q "best: bob"'
+check "cfo run follows the ranking" '"$CFO" run k3 | grep -q "lane bob"'
+"$CFO" wait k3 --poll 1 >/dev/null
+"$CFO" rate k1 bad >/dev/null
+check "a second verdict on a task replaces the first" '"$CFO" crew k4 | grep "^  bob" | grep -q "tests: 0 good, 0 fixed, 1 bad"'
+"$CFO" rate k3 bad >/dev/null
+check "a lane that is bad at a kind twice comes last, even after a stronger lane" '[ "$(order k4)" = "ana big bob " ]'
+check "but not for another kind" '[ "$(order kd)" = "ana bob big " ]'
+echo "Prefer: bob, big" >> .codefo/tasks/k4.md
+check "the captain's preference wins" '[ "$(order k4)" = "bob big ana " ]'
+echo "Prefer: nobody" >> .codefo/tasks/kd.md
+check "a preferred lane the project does not accept is never used, and is said" '"$CFO" crew kd 2>&1 | grep -q "does not accept" && [ "$(order kd 2>/dev/null)" = "ana bob big " ]'
+check "a bad kind is refused" 'echo "Kind: magic" > .codefo/tasks/zz.md; ! "$CFO" run zz >/dev/null 2>&1; rm .codefo/tasks/zz.md'
+check "crew without a task shows the reviews by kind" '"$CFO" crew | grep -q "tests  *fit .*2 bad"'
+git checkout -q .codefo/tasks
+
 # ---- a person answering; another project with the same name ----
 mkdir -p "$T/other/shop"; cd "$T/other/shop" || exit 1; echo x > x
 check "a person can accept the proposals with Enter" 'yes "" | CFO_INTERACTIVE=yes "$CFO" init >"$T/int.log" 2>&1 && [ "$(git rev-list --count main)" = 2 ]'

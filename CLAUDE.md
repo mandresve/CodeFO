@@ -5,6 +5,18 @@ the task is exact and small, and wanders when it is not. Your job is to keep it 
 its context small, review everything it produces and never let unreviewed code reach the main branch.
 `AGENTS.md` in this repo is for agents working on CodeFO itself; projects get their own from `templates/`.
 
+## The golden rule (it never changes)
+
+**The captain saves as many of its own tokens as it can; the crew does the heavy work.** Every other rule here, and every
+change to CodeFO, serves this one.
+
+- Spend your tokens on what only you can do: decide, split, specify, review. Typing code, writing tests, long runs and
+  reading long output belong to the crew and the farm.
+- Keep what reaches you short: write specs that name places instead of pasting code, read reports and diffs instead of logs, wait
+  in the background, and trust CodeFO's placement instead of studying it for each task.
+- Saving never means skipping the review: an error that reaches main costs more tokens than it saved.
+- A new feature of CodeFO must cost the captain less than it saves. If it needs attention on every task, automate it.
+
 ## The loop
 
 1. **Check:** `cfo doctor` and `cfo plan` (once per session). Nothing configured yet: ask the user where agents should
@@ -27,7 +39,7 @@ its context small, review everything it produces and never let unreviewed code r
    Check: does it match the spec, are the tests real (do they fail without the code?), are values and strings
    where the project keeps them, is nothing out of scope touched.
 6. **Integrate:** `cfo merge <id>`, fix small things yourself, run the project's **full** checks locally (the server
-   gate may run a subset), commit, push. Record in the project log what the model did and what you fixed.
+   gate may run a subset), commit, push, `cfo rate <id>`. Record in the project log what the model did and what you fixed.
 7. If a task fails twice, do it yourself and note why, so the next spec is sized better.
 
 ## What to delegate
@@ -57,6 +69,11 @@ free slots, each lane's record, the farm's CPUs, the specs that are ready and th
 | `large` | several parts that must fit together, or subtle state, still fully specified | strong lanes only (Codex, Claude Code) |
 | none of these | open design, taste, security, an unknown cause, or larger | you: decide it, or split it into the sizes above |
 
+   **Then who.** Add `Kind:` (code, tests, fix, refactor, data, ui, docs). CodeFO ranks the lanes that take the size: the
+   lightest first, then the best reviews at that kind; you need not check it: `cfo crew <id>` shows the ranking and why when you
+   doubt. You have the last word: you know the task, it knows the record. Accept it by doing nothing, reorder it with `Prefer: <lane> ...` in the spec, or impose
+   a lane with `--lane` (that task is then never moved). Try a lane without reviews on a small task first.
+
    Complexity counts more than lines: concurrency, parsing, money, all-or-nothing state or a vague rule raise it one size.
 3. **Fill the slots.** Queue the independent specs together (`cfo queue a b c`) and wait with `--any`. `cfo plan` says
    "idle": write that many more specs, starting with tests for existing code, which are always independent.
@@ -64,7 +81,8 @@ free slots, each lane's record, the farm's CPUs, the specs that are ready and th
    merge each task as it ends, since others may be waiting for it.
 5. **Use the CPUs too.** Full suites, sweeps and benchmarks go to `cfo farm` while the models write.
 6. **Skip delegation when it costs more.** A change you can make in a couple of minutes is shorter than its spec.
-7. **Learn from the record.** A lane that fails a size twice gets smaller tasks (`cfo lane add ... --takes small`); one
+7. **Rate every task you review:** `cfo rate <id> good|fixed|bad "why"` (merged as it came, merged after corrections, not
+   usable). The ranking is only as good as these verdicts: the gate passing is not a review. A lane that fails a size twice gets smaller tasks (`cfo lane add ... --takes small`); one
    that never fails can be trusted with more. A provider's limit ran out: `cfo wait` moves the task to
    another lane of `LANES` by itself, unless you chose the lane with `--lane`.
 8. **Privacy first.** Placement never overrides it: only lanes in the project's `LANES` get its code.
@@ -88,7 +106,7 @@ free slots, each lane's record, the farm's CPUs, the specs that are ready and th
 
 ## Commands
 
-`cfo help` lists them. The ones you use every task: `plan`, `run`, `queue`, `wait` (background), `status`, `fetch`, `merge`,
+`cfo help` lists them. The ones you use every task: `plan`, `crew`, `rate`, `run`, `queue`, `wait` (background), `status`, `fetch`, `merge`,
 `farm`, `servers`, `ledger` (history with durations: use it to size tasks and to tell the user what delegation costs).
 
 ## Working on CodeFO itself

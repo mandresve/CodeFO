@@ -9,6 +9,10 @@
      large (several parts that must fit together). Larger than that, or not specified yet: split it. docs/TASKS.md -->
 Size: medium
 
+<!-- Kind: code, tests, fix, refactor, data, ui or docs. CodeFO gives the task to the lane with the best reviews at it
+     (`cfo crew <task-id>` shows the ranking). To choose yourself add a line "Prefer: <lane> <lane>". -->
+Kind: code
+
 **Context budget:** read each file once, only the line ranges named here (`sed -n`); keep notes in your todo list.
 Patterns to copy: <a commit or file that already does something similar: `git show <hash> --stat`>.
 

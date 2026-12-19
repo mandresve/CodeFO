@@ -24,7 +24,8 @@ projects/<name>/
 
 0. `cfo plan` shows the free slots, each lane's record and the tasks ready to run.
 1. `cfo run <id>`:
-   - among the project's lanes it keeps those that take the spec's `Size:`, the tightest fit first, then `LANES` order;
+   - among the project's lanes it keeps those that take the spec's `Size:`, in the order `cfo crew <id>` shows: the spec's `Prefer:`, the
+     tightest fit, the best reviews at its `Kind:`, then `LANES` order;
    - it refuses if the task file is missing, if the task is already running, or if no lane has a free slot on any
      server of the setup (`cfo queue` waits instead);
    - it picks a server and a slot ([SERVERS.md](SERVERS.md)), starts the model there if it is stopped, pushes
@@ -43,6 +44,7 @@ projects/<name>/
    and logs the duration and size in the ledger (`~/.config/codefo/ledger.tsv`).
 5. `cfo merge <id>` stages a `--no-ff` merge in the working tree. The coordinator then runs the full checks,
    fixes what is needed, commits and pushes to the real remote.
+6. `cfo rate <id> good|fixed|bad "why"` records the coordinator's verdict. The next tasks of that kind are placed with it.
 
 ## Gate
 

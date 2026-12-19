@@ -14,6 +14,13 @@ take it, in the order of `LANES`.
 - If it needs more, split it, for example: the data and simulation first, then the UI, then the polish.
 - A task should take the model 10–40 minutes. If it takes longer, the spec left it exploring.
 
+## Kind, and who does it
+
+`Kind:` says what the task is about: `code`, `tests`, `fix`, `refactor`, `data`, `ui` or `docs`. Among the lanes that take the
+size, CodeFO puts first the ones with the best reviews at that kind. `cfo crew <id>` shows the order and the reasons. If you
+know better, add `Prefer: <lane> <lane>` to the spec: those go first, in that order, when the project accepts them and they
+take the size. How the ranking works is in [SERVERS.md](SERVERS.md#who-is-best-for-a-task).
+
 ## What a good spec contains
 
 1. **The rule in plain words**, with every number and edge case. ("Level 0 = locked; becomes 1 at the first

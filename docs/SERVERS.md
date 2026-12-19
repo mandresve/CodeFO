@@ -126,3 +126,26 @@ The machine you work on can be a server too: `cfo server add mac local --roles a
 - **Sizes:** `--takes small|medium|large` is the largest task a lane is trusted with (default `large`). A spec with a
   `Size:` line goes to the lightest lane that takes it, so strong lanes stay free for large tasks. `--lane` overrides it.
 - `cfo secret NAME` stores a key on every server of the setup (or `--on <alias>`).
+
+## Who is best for a task
+
+CodeFO and the captain decide together. CodeFO knows the record; the captain knows the task.
+
+```
+$ cfo crew parser-tests
+task parser-tests: small, tests
+  muse         fit 86   up to medium  1 free of 1  tests: 2 good, 0 fixed, 0 bad; all: 3 good, 0 fixed, 0 bad
+  hy4          fit 70   up to medium  1 free of 1  not reviewed yet
+best: muse; cfo run would use muse
+to change it: a line 'Prefer: LANE' in the task, or cfo run parser-tests --lane LANE
+```
+
+1. **Who may:** the lanes in the project's `LANES` whose `--takes` allows the spec's `Size:`.
+2. **In what order:** the lanes the spec prefers (`Prefer: a b`); then the tightest fit, so strong lanes stay free; then the
+   best fit for its `Kind:`; then the order of `LANES`. A lane with a fit under 40 goes after all the others.
+3. **Who does it:** the first of them with a free slot that is not out of quota. `--lane` skips all of this.
+
+**The fit** (0–100) comes only from the captain's verdicts, `cfo rate <task> good|fixed|bad`, on every project of this
+machine: 1, ½ and 0 points. A review of another kind counts a quarter. Every lane starts at 70 as if it had two earlier
+reviews, so a new lane gets its chance and one result does not decide. A second verdict on a task replaces the first.
+Passing the gate earns nothing by itself: three free models passed it on every trial task, and two of them hid mistakes.

@@ -754,18 +754,42 @@ task_size() {   # task_size FILE — small, medium, large, or nothing; a bad val
   [ -z "$z" ] || size_rank "$z" >/dev/null || die "$1: Size is small, medium or large, not '$z'"
   printf '%s' "$z"
 }
-lanes_for() {   # lanes_for SIZE — the project's lanes that take it, tightest fit first, then in the project's order
-  [ -n "$1" ] || { printf '%s\n' $LANES; return; }
-  need=$(size_rank "$1")
-  for l in $LANES; do ( load_lane "$l"; t=$(size_rank "$L_TAKES") || t=3; [ "$t" -lt "$need" ] || echo "$t $l" ); done | sort -s -n -k1,1 | cut -d' ' -f2
+# What a task is about ("Kind: tests", one of KINDS) and whom the captain would rather give it to ("Prefer: muse hy4").
+KINDS='code tests fix refactor data ui docs'
+task_kind() {   # task_kind FILE — one of KINDS, or nothing; a bad value is an error
+  k=$(sed -n 's/^[*_]*[Kk]ind:[*_ ]*\([A-Za-z][A-Za-z]*\)[*_. ]*$/\1/p' "$1" | head -1 | tr 'A-Z' 'a-z')
+  [ -z "$k" ] || inlist "$k" "$KINDS" || die "$1: Kind is one of: $KINDS; not '$k'"
+  printf '%s' "$k"
+}
+task_prefer() { sed -n 's/^[*_]*[Pp]refer:[*_ ]*//p' "$1" | head -1 | tr ',' ' ' | tr -cd 'A-Za-z0-9_ \n-'; }
+# lane_score LANE KIND — "SCORE good fixed bad, and the same three for KIND", from the captain's reviews (cfo rate) on any
+# project. good = 1, fixed = 1/2, bad = 0; a review of another kind counts a quarter. Two imaginary reviews of 0.7 start
+# every lane at 70, so a new one gets its chance and one result does not decide.
+lane_score() {
+  { [ ! -f "$LEDGER" ] || cat "$LEDGER"; } | awk -F '\t' -v l="$1" -v k="$2" '
+    $4 == "rated" && index($5, l "@") == 1 { r[$2 "/" $3] = $5 }
+    END { for (t in r) { split(r[t], a, ", "); v = a[2]; p = v == "good" ? 1 : v == "fixed" ? 0.5 : 0; same = (k == "" || a[4] == k)
+        w = same ? 1 : 0.25; n += w; s += w * p; c[v]++; if (same) d[v]++ }
+      printf "%d %d %d %d %d %d %d\n", 100 * (s + 1.4) / (n + 2) + 0.5, c["good"], c["fixed"], c["bad"], d["good"], d["fixed"], d["bad"] }'
+}
+WEAK=40   # a lane that scores less at a kind of task comes after every other lane
+lanes_for() {   # lanes_for FILE — the project's lanes that take the task's size, best first: those the task prefers, then the
+  # tightest fit (so strong lanes stay free), then the best reviews at its kind, then the project's order
+  z=$(task_size "$1") && k=$(task_kind "$1") || return 1; pref=$(task_prefer "$1"); need=0
+  [ -z "$z" ] || need=$(size_rank "$z")
+  for l in $LANES; do ( load_lane "$l"; t=$(size_rank "$L_TAKES") || t=3; [ "$t" -ge "$need" ] || exit 0; [ "$need" -gt 0 ] || t=0
+      i=0; at=99; for x in $pref; do i=$((i + 1)); [ "$x" != "$l" ] || { at=$i; break; }; done
+      score=$(lane_score "$l" "$k"); score=${score%% *}; weak=0; [ "$score" -ge "$WEAK" ] || weak=1
+      echo "$at $weak $t $((100 - score)) $l" ); done | sort -s -n -k1,1 -k2,2 -k3,3 -k4,4 | cut -d' ' -f5
 }
 # A lane whose provider ran out of quota rests for LIMIT_MINUTES, then takes tasks again: providers do not say when
 # their limit resets, and a lane that is still out costs one short failed start.
 lane_limited() { [ -n "$(find "$LIMIT_DIR/$1" -mmin "-$LIMIT_MINUTES" 2>/dev/null)" ]; }
 limited_lanes() { for l in $LANES; do lane_limited "$l" && printf '%s ' "$l"; done; true; }
 check_size() {   # check_size TASK FILE LANE — dies when no lane of the project may take the task
-  z=$(task_size "$2") || exit 1
-  [ -n "$3" ] || [ -n "$(lanes_for "$z")" ] || die "task $1 is $z and no lane here takes that (LANES='$LANES'): split it, do it yourself, or force one with --lane"
+  z=$(task_size "$2") && task_kind "$2" >/dev/null || exit 1
+  for l in $(task_prefer "$2"); do inlist "$l" "$LANES" || warn "task $1 prefers lane '$l', which this project does not accept (LANES='$LANES')"; done
+  [ -n "$3" ] || [ -n "$(lanes_for "$2")" ] || die "task $1 is $z and no lane here takes that (LANES='$LANES'): split it, do it yourself, or force one with --lane"
 }
 lane_fits() {   # lane_fits — may the loaded lane run on the current server? prints its capacity there
   [ -z "$L_SERVERS" ] || inlist "$S_ALIAS" "$L_SERVERS" || return 1
@@ -850,8 +874,8 @@ cmd_secret() {   # cfo secret NAME [--on ALIAS] — read a value from stdin and 
 }
 
 # ---- agents ----
-# pick LANE ON — choose a lane and a server with a free slot, from fresh probes. Sets P_SERVER P_LANE.
-# Prefers, in order: the project's lane order, a server whose model already answers, the most free slots.
+# pick LANE ON FILE — choose a lane and a server with a free slot, from fresh probes. Sets P_SERVER P_LANE.
+# Prefers, in order: the best lane for the task (lanes_for), a server whose model already answers, the most free slots.
 pick() {
   P_SERVER=""; P_LANE=""
   for l in ${1:-$(lanes_for "$3")}; do
@@ -884,7 +908,7 @@ run_task() {
   for s in $SERVERS; do
     grep -q "^run [^ ]* [^ ]* ${NAME}__$task\$" "$SERVER_DIR/$s.facts" 2>/dev/null && { unlock; die "task $task is already running on $s"; }
   done
-  if ! pick "$lane" "$on" "$(task_size "$file")"; then unlock; return 2; fi
+  if ! pick "$lane" "$on" "$file"; then unlock; return 2; fi
   use_server "$P_SERVER"; load_lane "$P_LANE"; L_CMD=${L_LANECMD:-$AGENT_CMD}
   if [ "$L_KIND" = local ] && [ "$LLM_MANAGED" = yes ] && [ "$(fact "$P_SERVER" model)" != "$S_INSTANCES" ] &&
      { [ "$HOST" != local ] || [ -x "$HOME/$REMOTE_ROOT/llm/start.sh" ]; }; then
@@ -1098,7 +1122,7 @@ move_task() {
   ( run_task "$1" "$file" "" "$on" ); rc=$?
   [ $rc -ne 0 ] || return 0
   [ $rc -eq 2 ] || return 2
-  ( for l in $(lanes_for "$(task_size "$file")"); do   # nothing free: is there a lane worth waiting for?
+  ( for l in $(lanes_for "$file"); do   # nothing free: is there a lane worth waiting for?
       lane_limited "$l" && continue; load_lane "$l"
       for s in ${on:-$SERVERS}; do [ "$(fact "$s" state)" = up ] || continue; use_server "$s"; lane_fits >/dev/null && exit 0; done
     done; exit 1 )
@@ -1117,7 +1141,7 @@ cmd_fetch() {   # cfo fetch TASK
   rsh "cat $PDIR/work/agent-$task.start $PDIR/work/agent-$task.end $PDIR/work/agent-$task.lane 2>/dev/null" | tr '\n' ' ' | {
     read -r s code e l _ || true
     [ -n "${e:-}" ] && printf '%s\t%s\t%s\tfinished\t%s@%s, exit %s, %s min, %s\n' "$(date +%Y-%m-%dT%H:%M:%S)" "$NAME" "$task" "${l:-?}" "$S_ALIAS" "$code" "$(( (e - s) / 60 ))" "$(git diff --shortstat "$MAIN...$ref" | tr -d '\n')" >> "$LEDGER"; }
-  say "review: git diff $MAIN...$ref   then: cfo merge $task"
+  say "review: git diff $MAIN...$ref   then: cfo merge $task, and cfo rate $task good|fixed|bad"
 }
 
 cmd_merge() {   # cfo merge TASK — stage the agent's branch as a merge into MAIN (no commit, no push)
@@ -1128,7 +1152,7 @@ cmd_merge() {   # cfo merge TASK — stage the agent's branch as a merge into MA
   [ -z "$(git status --porcelain --untracked-files=no)" ] || die "commit or stash local changes first"
   git checkout -q "$MAIN" || die "cannot check out $MAIN"
   git merge --no-ff --no-commit "$ref" >/dev/null 2>&1 || { git merge --abort 2>/dev/null; die "merge conflicts: merge $ref by hand"; }
-  say "merged $ref into the working tree (not committed). Run the project's full checks, fix, then commit and push."
+  say "merged $ref into the working tree (not committed). Run the project's full checks, fix, then commit and push. Then: cfo rate $task good (as it came) or fixed (you corrected it)."
 }
 
 cmd_log() { task=${1:?usage: cfo log TASK}; valid_id task "$task"; load_project; task_server "$task"; rsh "cat $PDIR/work/agent-$task.log"; }
@@ -1140,31 +1164,77 @@ cmd_stop() {   # cfo stop TASK — stop one agent (the model keeps running)
 
 cmd_gate() { load_project; sh -c "$GATE"; }
 
+lane_room() {   # lane_room LANE — loads the lane; its slots now in $cap and $free, from the last probe
+  load_lane "$1"; busy=0; cap=0
+  for s in $SERVERS; do [ "$(fact "$s" state)" = up ] || continue; use_server "$s"; c=$(lane_fits) || continue
+    busy=$((busy + $(busy_on "$s" "$1"))); [ "$L_KIND" = api ] && cap=$L_SLOTS || cap=$((cap + c)); done
+  free=$((cap - busy)); [ $free -gt 0 ] && ! lane_limited "$1" || free=0
+}
+reviews_of() {   # reviews_of LANE [KIND] — the captain's reviews in words
+  set -- "${2:-}" $(lane_score "$1" "${2:-}"); kind=$1; shift
+  if [ $(($2 + $3 + $4)) -eq 0 ]; then printf 'not reviewed yet'; return; fi
+  if [ -n "$kind" ]; then printf '%s: %s good, %s fixed, %s bad; ' "$kind" "$5" "$6" "$7"; fi
+  printf 'all: %s good, %s fixed, %s bad' "$2" "$3" "$4"
+}
+
+# cfo crew [TASK] — who is best for a task, and why. CodeFO proposes from the size, the kind and the reviews; the captain
+# decides: nothing, to accept; "Prefer: LANE" in the task to change the order; --lane to impose one.
+cmd_crew() {
+  [ -z "${1:-}" ] || valid_id task "$1"
+  load_project
+  if [ -z "${1:-}" ]; then
+    for l in $LANES; do ( load_lane "$l"; printf '%-12s up to %-6s  %s\n' "$l" "$L_TAKES" "$(reviews_of "$l")"
+      for k in $KINDS; do set -- $(lane_score "$l" "$k"); [ $(($5 + $6 + $7)) -eq 0 ] || printf '  %-10s fit %-3s  %s good, %s fixed, %s bad\n' "$k" "$1" "$5" "$6" "$7"; done ); done
+    return 0
+  fi
+  file=.codefo/tasks/$1.md; [ -f "$file" ] || die "no task file $file"
+  check_size "$1" "$file" ""; z=$(task_size "$file"); kind=$(task_kind "$file"); pref=$(task_prefer "$file"); probe_servers $SERVERS
+  say "task $1: ${z:-no size}, ${kind:-no kind}${pref:+, prefers $pref}"; first=""; now=""
+  for l in $(lanes_for "$file"); do
+    lane_room "$l"; first=${first:-$l}; [ $free -eq 0 ] || now=${now:-$l}
+    score=$(lane_score "$l" "$kind"); score=${score%% *}; note=""
+    if inlist "$l" "$pref"; then note="; preferred by the task"; elif [ "$score" -lt "$WEAK" ]; then note="; weak at this: last"; fi
+    lane_limited "$l" && note="$note; out of quota: resting"
+    printf '  %-12s fit %-3s  up to %-6s  %s free of %s  %s%s\n' "$l" "$score" "$L_TAKES" "$free" "$cap" "$(reviews_of "$l" "$kind")" "$note"
+  done
+  say "best: $first; cfo run would use ${now:-none now (no free slot)}"
+  say "to change it: a line 'Prefer: LANE' in the task, or cfo run $1 --lane LANE"
+}
+
+cmd_rate() {   # cfo rate TASK good|fixed|bad [NOTE] — the captain's verdict after the review; the crew ranking learns from it
+  u="cfo rate TASK good|fixed|bad [NOTE]   (good: merged as it came; fixed: merged after corrections; bad: not usable)"
+  task=${1:?usage: $u}; v=${2:-}; valid_id task "$task"; shift; [ $# -eq 0 ] || shift
+  case "$v" in good|fixed|bad) ;; *) die "usage: $u" ;; esac
+  load_project; st="$STATE_DIR/$NAME/$task"; [ -f "$st" ] || die "task $task has not run here"
+  file=$(sed -n 's/^FILE=//p' "$st"); [ -f "$file" ] || file=.codefo/tasks/$task.md
+  z=""; k=""; [ ! -f "$file" ] || { z=$(task_size "$file") && k=$(task_kind "$file") || exit 1; }
+  l=$(task_lane "$task"); s=$(sed -n 's/^SERVER=//p' "$st"); note=$(printf %s "$*" | tr '\t\n' '  ')
+  printf '%s\t%s\t%s\trated\t%s@%s, %s, %s, %s%s\n' "$(date +%Y-%m-%dT%H:%M:%S)" "$NAME" "$task" "$l" "$s" "$v" "${z:-no size}" "${k:-no kind}" "${note:+, $note}" >> "$LEDGER"
+  say "$task: $v, on lane $l (${k:-no kind}). $l now: $(reviews_of "$l" "$k")"
+}
+
 # cfo plan — what the captain needs to keep every resource busy: the crew's free slots and record, the farm's CPUs,
 # and each task file that has not run yet, with the lanes that fit its size and what it waits for.
 cmd_plan() {
   load_project; probe_servers $(printf '%s\n' $SERVERS $FARM_SERVERS | sort -u)
-  say "lanes (tightest fit first is how tasks are placed)"; freeall=0
+  say "lanes (cfo crew TASK ranks them for a task)"; freeall=0
   for l in $LANES; do
-    load_lane "$l"; busy=0; cap=0
-    for s in $SERVERS; do [ "$(fact "$s" state)" = up ] || continue; use_server "$s"; c=$(lane_fits) || continue
-      busy=$((busy + $(busy_on "$s" "$l"))); [ "$L_KIND" = api ] && cap=$L_SLOTS || cap=$((cap + c)); done
-    free=$((cap - busy)); [ $free -gt 0 ] && ! lane_limited "$l" || free=0; freeall=$((freeall + free))
+    lane_room "$l"; freeall=$((freeall + free))
     # The record: the last result of each task on this lane, on any project.
     rec=$([ -f "$LEDGER" ] && awk -F '\t' -v l="$l" '$4 == "finished" && index($5, l "@") == 1 { r[$2 "/" $3] = $5 }
       END { for (k in r) { n++; if (r[k] ~ /exit 0,/) ok++; m = r[k]; sub(/.*exit [0-9]+, /, "", m); t += m + 0 }
         if (n) printf "%d of %d tasks ended well, %d min on average", ok, n, t / n }' "$LEDGER")
-    printf '  %-14s %s free of %s   up to %-6s  %s\n' "$l" "$free" "$cap" "$L_TAKES" "${rec:-no record yet}$(lane_limited "$l" && echo '; out of quota: resting')"
+    printf '  %-14s %s free of %s   up to %-6s  %s\n' "$l" "$free" "$cap" "$L_TAKES" "${rec:-no record yet}; $(reviews_of "$l")$(lane_limited "$l" && echo '; out of quota: resting')"
   done
   say "farm"; for s in $FARM_SERVERS; do [ "$(fact "$s" state)" = up ] && use_server "$s" && has_role farm && printf '  %-14s %s cpus, load %s\n' "$s" "$(fact "$s" cpus)" "$(fact "$s" load)"; done
   say "tasks not run yet"; ready=""; nready=0; n=0
   for f in .codefo/tasks/*.md; do
     t=$(basename "$f" .md); [ -f "$f" ] && [ "$t" != TEMPLATE ] && [ ! -f "$STATE_DIR/$NAME/$t" ] || continue
-    n=$((n + 1)); z=$(task_size "$f") || continue; unmet=$(deps_unmet $(task_deps "$f")); fit=$(lanes_for "$z" | tr '\n' ' ')
+    n=$((n + 1)); z=$(task_size "$f") && k=$(task_kind "$f") || continue; unmet=$(deps_unmet $(task_deps "$f")); fit=$(lanes_for "$f" | tr '\n' ' ')
     if [ -n "$unmet" ]; then note="waits for $unmet"
     elif [ -z "$fit" ]; then note="no lane takes it: split it or do it yourself"
     else note="ready: $fit"; ready="$ready $t"; nready=$((nready + 1)); fi
-    printf '  %-20s %-7s %s\n' "$t" "${z:-no size}" "$note"
+    printf '  %-20s %-7s %-8s %s\n' "$t" "${z:-no size}" "${k:--}" "$note"
   done
   [ $n -gt 0 ] || say "  (none)"
   if [ $nready -gt 0 ]; then say "next: cfo queue$ready"; fi
@@ -1290,6 +1360,7 @@ Servers:  servers | server add ALIAS user@host|local [--gpus N] [--slots N] [--r
           server rm ALIAS | server install|up|down|status|bench|tunnel [port]|untunnel [--on ALIAS]
 Project:  init [name] [--yes] [--test CMD] [--main BRANCH] [--lanes L] | sync | gate | use [SETUP] | setups new NAME [--servers 'a b'] [--lanes L] [--farm 'a b']
 Plan:     plan   free slots, each lane's record, the tasks ready to run
+Crew:     crew [TASK]   who is best for a task and why | rate TASK good|fixed|bad [NOTE]   your verdict, which the ranking learns from
 Agent:    run TASK [file] [--lane L] [--on A] | queue TASK... [--after 'A B'] [--poll S] | status [TASK] | wait TASK... [--any] [--poll S]
           log TASK | fetch TASK | merge TASK | stop TASK
 Lanes:    lanes | lane add NAME [--agent kilo|codex|claude|opencode] [--model M] [--oss ollama|lmstudio] [--slots N] [--takes SIZE] [--api|--local]
@@ -1308,6 +1379,8 @@ case "${1:-help}" in
   start) shift; cmd_start "$@" ;;
   agent) shift; cmd_agent "$@" ;;
   plan) cmd_plan ;;
+  crew) shift; cmd_crew "$@" ;;
+  rate) shift; cmd_rate "$@" ;;
   setup) shift; cmd_setup "$@" ;;
   doctor) cmd_doctor ;;
   servers) shift; cmd_servers "$@" ;;
