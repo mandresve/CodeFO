@@ -258,6 +258,7 @@ If a task fails twice, write it yourself and make the next spec smaller.
   ```
 - **Use the model directly.** `cfo server tunnel` puts the model's API at `http://127.0.0.1:8080/v1` on your machine.
 - **Measure.** `cfo ledger` shows every task with its duration and size. Use it to size specs.
+- **Choose the agent of your local model.** `cfo lane agent local opencode` or `kilo`, at any time.
 - **Rate what you review.** `cfo rate <task> good|fixed|bad "why"`; `cfo crew` shows who is good at what, and `cfo crew <task>`
   who is best for that task.
 - **Maintain.**

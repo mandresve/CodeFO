@@ -201,6 +201,7 @@ done, what is ready to run and what would sit idle.
 | **CPUs** | `cfo farm [--ref R] [--on alias] -- <cmd>` | One command on all cores of the least loaded server, in a fresh checkout |
 | | `cfo farm --sweep N [-j J] -- <cmd {i}>` | N runs split over every server's CPUs; failures counted; `cfo farm-get <id>` copies the logs |
 | **Lanes** | `cfo lanes` · `cfo lane add <name> [--agent kilo\|codex\|claude\|opencode] [--takes size] [--oss ollama\|lmstudio] …` | The crew: occupancy per lane; add or remove one |
+| | `cfo lane agent <name> kilo\|opencode` | Who drives a lane's local model; OpenCode leaves it more context, Kilo is the default of `cfo start` |
 | | `cfo secret NAME` | Store an API key on the servers only (stdin, mode 600) |
 | **History** | `cfo ledger` | Every task with its duration and size |
 
@@ -211,7 +212,7 @@ The reference setup is what CodeFO is polished on first. Every part of it can be
 | Part | Reference | Also works |
 |---|---|---|
 | Captain | Claude Code (skill included) | Codex, any agent that runs shell commands, or you |
-| Crew | Kilo CLI + the server's model | Codex CLI or Claude Code on the captain's machine; Ollama or LM Studio models; API models (`cfo lane add`) |
+| Crew | OpenCode or Kilo CLI + the server's model | Codex CLI or Claude Code on the captain's machine; Ollama or LM Studio models; API models (`cfo lane add`) |
 | Server OS | Rocky Linux 8 | Any Linux with git, ssh and a POSIX shell; `HOST=local` for a single machine |
 | Model server | llama.cpp with speculative decoding, managed by CodeFO | Ollama, vLLM, LM Studio or any OpenAI-compatible server (`--managed no`) |
 | Model | Qwen3.8-27B Q4_K_XL, 128k context, ~150 tokens/s | Any coding model that fits your GPU (see the [manual](docs/MANUAL.md#choosing-a-model)) |

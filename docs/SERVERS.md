@@ -125,7 +125,12 @@ The machine you work on can be a server too: `cfo server add mac local --roles a
   it had not committed.
 - **Nothing delivered:** a run that ends with exit 0 but no commits and no report is a failure. `cfo wait` tries it once more,
   on another lane when one is free (with `--lane`, on the same), and tells the captain only if that fails too.
-- **Effort:** a spec's `Effort: low|medium|high` reaches a local model through Kilo (as llama.cpp's `reasoning_effort`; `high`
+- **Kilo or OpenCode for the local model:** `cfo lane agent local opencode` (or `kilo`) changes who drives it; the model, slots
+  and size stay. OpenCode must be on that server (`cfo agent install opencode --on lab1`) and needs no settings there: CodeFO gives it
+  the model's address, context and effort on every run, and turns its web tools off. Kilo reads the server's `kilo.jsonc`. The model's
+  speed is llama.cpp's either way; OpenCode sends less than half the fixed instructions ([LESSONS.md](LESSONS.md)), so it is
+  the one we use.
+- **Effort:** a spec's `Effort: low|medium|high` reaches a local model through Kilo or OpenCode (as llama.cpp's `reasoning_effort`; `high`
   becomes the highest level the model's chat template accepts) and Codex and Claude Code as a flag. Lanes of those two made before 0.7.0 need
   `cfo lane add` again. A `--cmd` of your own can use `$CFO_EFFORT`.
 - **Sizes:** `--takes small|medium|large` is the largest task a lane is trusted with . By default a

@@ -944,7 +944,7 @@ run_task() {
     rsh "$REMOTE_ROOT/llm/start.sh" >/dev/null 2>&1 || { unlock; die "the model failed to start on $P_SERVER (cfo server status --on $P_SERVER)"; }
   fi
   effort=$(task_effort "$file"); kilo_model=""; oc_model=""
-  # OpenCode needs no settings on the server for a local model: CodeFO describes it on every run.
+  # OpenCode needs no settings on the server for a local model: CodeFO describes it on every run, with the web tools off.
   case "$L_KIND $L_CMD" in "local opencode "*) case "$L_MODEL" in ?*/?*) oc_model=$L_MODEL ;; esac ;; esac
   if [ -n "$effort" ]; then
     if ! takes_effort; then warn "lane $P_LANE does not pass the effort on: its model uses its default"; effort=""
@@ -995,7 +995,7 @@ if [ -n "$OC_MODEL" ]; then   # the context is the one the model server says it 
   ctx=$(curl -sf -m 5 "${CFO_LLM_URL%/v1}/props" 2>/dev/null | grep -o '"n_ctx": *[0-9]*' | head -1 | tr -cd '0-9'); ctx=${ctx:-131072}
   out=$((ctx / 4)); [ $out -le 32768 ] || out=32768
   opt=""; [ -z "$CFO_EFFORT" ] || opt=",\"options\":{\"reasoningEffort\":\"$CFO_EFFORT\"}"
-  OPENCODE_CONFIG_CONTENT="{\"provider\":{\"${OC_MODEL%%/*}\":{\"npm\":\"@ai-sdk/openai-compatible\",\"options\":{\"baseURL\":\"$CFO_LLM_URL\",\"apiKey\":\"none\"},\"models\":{\"${OC_MODEL#*/}\":{\"name\":\"${OC_MODEL#*/}\",\"limit\":{\"context\":$ctx,\"output\":$out}$opt}}}}}"
+  OPENCODE_CONFIG_CONTENT="{\"permission\":{\"webfetch\":\"deny\",\"websearch\":\"deny\"},\"provider\":{\"${OC_MODEL%%/*}\":{\"npm\":\"@ai-sdk/openai-compatible\",\"options\":{\"baseURL\":\"$CFO_LLM_URL\",\"apiKey\":\"none\"},\"models\":{\"${OC_MODEL#*/}\":{\"name\":\"${OC_MODEL#*/}\",\"limit\":{\"context\":$ctx,\"output\":$out}$opt}}}}}"
   export OPENCODE_CONFIG_CONTENT
 fi
 if [ -n "$KILO_MODEL" ]; then
