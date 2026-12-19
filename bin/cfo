@@ -771,10 +771,10 @@ task_effort() {   # task_effort FILE — how long the model may think: low, medi
   ef=$(sed -n 's/^[*_]*[Ee]ffort:[*_ ]*\([A-Za-z][A-Za-z]*\)[*_. ]*$/\1/p' "$1" | head -1 | tr 'A-Z' 'a-z')
   case "$ef" in ''|low|medium|high) printf '%s' "$ef" ;; *) die "$1: Effort is low, medium or high, not '$ef'" ;; esac
 }
-# takes_effort — does the loaded lane pass the effort on? Kilo with a server's own model gets it in its settings (below, in
+# takes_effort — does the loaded lane pass the effort on? Kilo or OpenCode with a server's own model get it in their settings (below, in
 # run_task); any other command has to use $CFO_EFFORT.
 takes_effort() {
-  case "${L_LANECMD:-$AGENT_CMD}" in *CFO_EFFORT*) return 0 ;; *kilo*) [ "$L_KIND" = local ] && case "$L_MODEL" in ?*/?*) return 0 ;; esac ;; esac
+  case "${L_LANECMD:-$AGENT_CMD}" in *CFO_EFFORT*) return 0 ;; *kilo*|*opencode*) [ "$L_KIND" = local ] && case "$L_MODEL" in ?*/?*) return 0 ;; esac ;; esac
   return 1
 }
 task_prefer() { sed -n 's/^[*_]*[Pp]refer:[*_ ]*//p' "$1" | head -1 | tr ',' ' ' | tr -cd 'A-Za-z0-9_ \n-'; }
@@ -828,7 +828,7 @@ cmd_lanes() {
     printf '%-12s %-6s %-8s %s/%s busy  up to %-6s  %s%s\n' "$l" "$L_KIND" "$L_AGENT" "$busy" "$cap" "$L_TAKES" "${L_MODEL:-(agent CLI default)}" "$note"
   done
 }
-LANE_USAGE="cfo lane add NAME [--agent kilo|codex|claude|opencode] [--model M] [--oss ollama|lmstudio] [--slots N] [--takes SIZE] [--api|--local] [--servers 'a b'] [--cmd CMD] | cfo lane rm NAME"
+LANE_USAGE="cfo lane add NAME [--agent kilo|codex|claude|opencode] [--model M] [--oss ollama|lmstudio] [--slots N] [--takes SIZE] [--api|--local] [--servers 'a b'] [--cmd CMD] | cfo lane agent NAME kilo|opencode | cfo lane rm NAME"
 cmd_lane() {   # see LANE_USAGE
   case "${1:-}" in
     add)
@@ -852,6 +852,7 @@ cmd_lane() {   # see LANE_USAGE
         # codex, claude and opencode use their provider's cloud model unless --oss: the code goes to that provider.
         [ -n "$kind" ] || { [ "$agent" = kilo ] && kind=local || kind=api; }
       fi
+      if [ "$agent" = opencode ] && [ "$kind" = local ]; then case "$model" in opencode/*) die "a local OpenCode lane needs --model provider/model, e.g. llama/<the name your model server gives it>" ;; esac; fi
       kind=${kind:-local}; takes=${takes:-$(takes_default "$kind" "$model")}
       mkdir -p "$LANE_DIR"
       { printf '# CodeFO lane (cfo lane add). No keys here: they live on the servers (cfo secret).\n'
@@ -867,6 +868,12 @@ cmd_lane() {   # see LANE_USAGE
       [ "$agent" = opencode ] && case "$model" in *-free) say "  free for a limited time, with a daily limit set by OpenCode; when it runs out, cfo wait moves the task to another lane of the project" ;; esac
       [ -z "$servers" ] && [ "$kind" = local ] && [ -n "$(server_names | sed -n 2p)" ] && say "  no --servers: it may run on any agent server of the setup"
       true ;;
+    agent)   # who drives a lane's local model: Kilo or OpenCode; everything else in the lane stays
+      valid_id name "${2:-}"; f="$LANE_DIR/$2.conf"; [ -f "$f" ] || die "no lane '$2' (cfo lanes)"
+      case "${3:-}" in kilo|opencode) ;; *) die "usage: cfo lane agent NAME kilo|opencode" ;; esac
+      ( load_lane "$2"; [ "$L_KIND" = local ] && case "$L_MODEL" in ?*/?*) true ;; *) false ;; esac ) || die "only for a lane with a local model named provider/model"
+      set_conf "$f" AGENT "$3"; set_conf "$f" LANE_CMD "$(preset_cmd "$3")"; set_conf "$f" COMMIT agent
+      say "lane $2: its local model is now driven by $3" ;;
     rm) valid_id name "${2:-}"; rm -f "$LANE_DIR/$2.conf" "$LIMIT_DIR/$2" && say "lane $2 removed" ;;
     *) die "usage: $LANE_USAGE" ;;
   esac
@@ -936,16 +943,18 @@ run_task() {
      { [ "$HOST" != local ] || [ -x "$HOME/$REMOTE_ROOT/llm/start.sh" ]; }; then
     rsh "$REMOTE_ROOT/llm/start.sh" >/dev/null 2>&1 || { unlock; die "the model failed to start on $P_SERVER (cfo server status --on $P_SERVER)"; }
   fi
-  effort=$(task_effort "$file"); kilo_model=""
+  effort=$(task_effort "$file"); kilo_model=""; oc_model=""
+  # OpenCode needs no settings on the server for a local model: CodeFO describes it on every run.
+  case "$L_KIND $L_CMD" in "local opencode "*) case "$L_MODEL" in ?*/?*) oc_model=$L_MODEL ;; esac ;; esac
   if [ -n "$effort" ]; then
     if ! takes_effort; then warn "lane $P_LANE does not pass the effort on: its model uses its default"; effort=""
-    else case "$L_CMD" in *CFO_EFFORT*) ;; *) kilo_model=$L_MODEL ;; esac; fi
+    else case "$L_CMD" in *CFO_EFFORT*) ;; *) [ -n "$oc_model" ] || kilo_model=$L_MODEL ;; esac; fi
   fi
   sync_server >/dev/null || { unlock; die "sync with $P_SERVER failed"; }
   rcp "$file" "$PDIR/work/task-$task.md" || { unlock; die "cannot copy the task file to $P_SERVER"; }
   prompt=$(sed -e "s/@TASK@/$task/g" -e "s|@CONTEXT@|$CONTEXT_FILES|g" "$CFO_HOME/templates/agent_prompt.txt" | tr '\n' ' ')
   [ "$L_COMMIT" = cfo ] && prompt="$prompt Your sandbox cannot write .git: do not commit or push; CodeFO commits and pushes your changes when you end. Still run the gate and write the report."
-  rsh_in "cd $PDIR && TASK=$(q "$task") PROJECT=$(q "$NAME") LANE=$(q "$P_LANE") ALIAS=$(q "$P_SERVER") LLM_PORT=$LLM_PORT INSTANCES=$S_INSTANCES RUNNING=\$HOME/$REMOTE_ROOT/running SECRETS=\$HOME/$REMOTE_ROOT/secrets.env AGENT_PATH=$(agent_path) CFO_MAIN=$(q "$MAIN") CFO_SETUP=$(q "$SETUP") CFO_GATE=$(q "$GATE") CFO_PROMPT=$(q "$prompt") CFO_MODEL=$(q "$L_MODEL") CFO_AGENT_CMD=$(q "$L_CMD") CFO_COMMIT=$(q "$L_COMMIT") CFO_EMPTY=$EMPTY CFO_EFFORT=$(q "$effort") KILO_MODEL=$(q "$kilo_model") GIT_AUTHOR_NAME=$(q "$AGENT_NAME") GIT_AUTHOR_EMAIL=$(q "$AGENT_EMAIL") GIT_COMMITTER_NAME=$(q "$AGENT_NAME") GIT_COMMITTER_EMAIL=$(q "$AGENT_EMAIL") sh -s" <<'EOF' || { unlock; die "the agent did not start on $P_SERVER"; }
+  rsh_in "cd $PDIR && TASK=$(q "$task") PROJECT=$(q "$NAME") LANE=$(q "$P_LANE") ALIAS=$(q "$P_SERVER") LLM_PORT=$LLM_PORT INSTANCES=$S_INSTANCES RUNNING=\$HOME/$REMOTE_ROOT/running SECRETS=\$HOME/$REMOTE_ROOT/secrets.env AGENT_PATH=$(agent_path) CFO_MAIN=$(q "$MAIN") CFO_SETUP=$(q "$SETUP") CFO_GATE=$(q "$GATE") CFO_PROMPT=$(q "$prompt") CFO_MODEL=$(q "$L_MODEL") CFO_AGENT_CMD=$(q "$L_CMD") CFO_COMMIT=$(q "$L_COMMIT") CFO_EMPTY=$EMPTY CFO_EFFORT=$(q "$effort") KILO_MODEL=$(q "$kilo_model") OC_MODEL=$(q "$oc_model") GIT_AUTHOR_NAME=$(q "$AGENT_NAME") GIT_AUTHOR_EMAIL=$(q "$AGENT_EMAIL") GIT_COMMITTER_NAME=$(q "$AGENT_NAME") GIT_COMMITTER_EMAIL=$(q "$AGENT_EMAIL") sh -s" <<'EOF' || { unlock; die "the agent did not start on $P_SERVER"; }
 set -e
 PATH=$AGENT_PATH; export PATH
 proj=$(pwd); work=$(cd work && pwd); mkdir -p tasks "$RUNNING"
@@ -975,12 +984,21 @@ CFO_PROJECT_DIR=$proj
 export GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL CFO_SLOT CFO_LLM_PORT CFO_LLM_URL CFO_PROJECT_DIR
 # Kilo ignores --variant for a model whose settings do not list it, so the effort goes in as an option of the model; Kilo merges
 # this with the server's own kilo.jsonc, and llama.cpp gets it as reasoning_effort.
-if [ -n "$KILO_MODEL" ]; then
+if [ -n "$KILO_MODEL$OC_MODEL" ]; then
   # high is the most the model can do: the highest level its chat template accepts (llama.cpp refuses the others).
   if [ "$CFO_EFFORT" = high ]; then for l in max xhigh; do
     curl -sf -m 5 "${CFO_LLM_URL%/v1}/apply-template" -H 'Content-Type: application/json' \
       -d "{\"messages\":[{\"role\":\"user\",\"content\":\"x\"}],\"reasoning_effort\":\"$l\"}" 2>/dev/null | grep -q '"prompt"' && { CFO_EFFORT=$l; break; }
   done; fi
+fi
+if [ -n "$OC_MODEL" ]; then   # the context is the one the model server says it has; answers get up to 32k of it, a quarter if it is small
+  ctx=$(curl -sf -m 5 "${CFO_LLM_URL%/v1}/props" 2>/dev/null | grep -o '"n_ctx": *[0-9]*' | head -1 | tr -cd '0-9'); ctx=${ctx:-131072}
+  out=$((ctx / 4)); [ $out -le 32768 ] || out=32768
+  opt=""; [ -z "$CFO_EFFORT" ] || opt=",\"options\":{\"reasoningEffort\":\"$CFO_EFFORT\"}"
+  OPENCODE_CONFIG_CONTENT="{\"provider\":{\"${OC_MODEL%%/*}\":{\"npm\":\"@ai-sdk/openai-compatible\",\"options\":{\"baseURL\":\"$CFO_LLM_URL\",\"apiKey\":\"none\"},\"models\":{\"${OC_MODEL#*/}\":{\"name\":\"${OC_MODEL#*/}\",\"limit\":{\"context\":$ctx,\"output\":$out}$opt}}}}}"
+  export OPENCODE_CONFIG_CONTENT
+fi
+if [ -n "$KILO_MODEL" ]; then
   KILO_CONFIG_CONTENT="{\"provider\":{\"${KILO_MODEL%%/*}\":{\"models\":{\"${KILO_MODEL#*/}\":{\"options\":{\"reasoningEffort\":\"$CFO_EFFORT\"}}}}}}"
   export KILO_CONFIG_CONTENT
 fi
@@ -1442,7 +1460,7 @@ Crew:     crew [TASK]   who is best for a task and why | rate TASK good|fixed|ba
 Agent:    run TASK [file] [--lane L] [--on A] | queue TASK... [--after 'A B'] [--poll S] | status [TASK] | wait TASK... [--any] [--poll S]
           log TASK | fetch TASK | merge TASK | stop TASK
 Lanes:    lanes | lane add NAME [--agent kilo|codex|claude|opencode] [--model M] [--oss ollama|lmstudio] [--slots N] [--takes SIZE] [--api|--local]
-          [--servers 'a b'] [--cmd CMD] | lane rm NAME
+          [--servers 'a b'] [--cmd CMD] | lane agent NAME kilo|opencode | lane rm NAME
           secret NAME [--on ALIAS]
 CPUs:     farm [--ref REF] [--on A] [--sweep N [-j J]] -- COMMAND | farm-get ID [dest]
 History:  ledger [n]

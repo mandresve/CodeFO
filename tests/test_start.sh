@@ -185,6 +185,13 @@ check "high is the highest level the model accepts" 'CFO_SYSTEM_BIN="$T/none" PA
 check "and high where the model server cannot tell" '"$CFO" run ef >/dev/null && "$CFO" wait ef --poll 1 >/dev/null && [ "$(eff)" = high ]'
 check "without the line the model keeps its default" '"$CFO" run k3 --lane kil >/dev/null; "$CFO" wait k3 --poll 1 >/dev/null; grep -qx "cfg= effort=" "$HOME/codefo/projects/shop/work/agent-report-k3.md"'
 check "a lane that cannot pass it on says so" '"$CFO" run ef --lane free 2>&1 | grep -q "does not pass the effort on"; "$CFO" wait ef --poll 1 >/dev/null'
+"$CFO" lane agent kil opencode >/dev/null
+cp "$HOME/codefo/opencode/bin/opencode" "$T/oc.keep"; printf '#!/bin/sh\necho "cfg=$OPENCODE_CONFIG_CONTENT args=$*" > "$CFO_REPORT"\n' > "$HOME/codefo/opencode/bin/opencode"
+check "lane agent: OpenCode drives the local model, described by CodeFO with its effort" '"$CFO" run ef >/dev/null && "$CFO" wait ef --poll 1 >/dev/null && grep -qF "\"models\":{\"q-1.5\":{\"name\":\"q-1.5\",\"limit\":{\"context\":131072,\"output\":32768},\"options\":{\"reasoningEffort\":\"high\"}}}" "$HOME/codefo/projects/shop/work/agent-report-ef.md" && grep -q "args=run .*-m llama/q-1.5" "$HOME/codefo/projects/shop/work/agent-report-ef.md"'
+check "its settings are valid JSON, with the effort and without" 'sed -n "s/^cfg=\(.*\) args=run .*/\1/p" "$HOME/codefo/projects/shop/work/agent-report-ef.md" | python3 -m json.tool >/dev/null && "$CFO" run k3 --lane kil >/dev/null && "$CFO" wait k3 --poll 1 >/dev/null && sed -n "s/^cfg=\(.*\) args=run .*/\1/p" "$HOME/codefo/projects/shop/work/agent-report-k3.md" | python3 -m json.tool >/dev/null'
+cp "$T/oc.keep" "$HOME/codefo/opencode/bin/opencode"
+check "lane agent goes back to Kilo, and is refused for a cloud lane" '"$CFO" lane agent kil kilo >/dev/null && grep -q "^LANE_CMD=.*kilo run" "$CODEFO_CONFIG_DIR/lanes/kil.conf" && ! "$CFO" lane agent free kilo >/dev/null 2>&1'
+check "a local OpenCode lane needs its model named" '! "$CFO" lane add nomodel --agent opencode --local >/dev/null 2>&1'
 check "codex and claude get it as a flag" '"$CFO" lane add cl --agent claude >/dev/null; grep -q "model_reasoning_effort=" "$CODEFO_CONFIG_DIR/lanes/paid.conf" && grep -q -- "--effort" "$CODEFO_CONFIG_DIR/lanes/cl.conf"'
 check "a bad effort is refused" 'echo "Effort: huge" > .codefo/tasks/ef.md; ! "$CFO" run ef >/dev/null 2>&1'
 rm -f .codefo/tasks/ef.md
