@@ -8,6 +8,7 @@ CFO="$CFO_HOME/bin/cfo"
 T=$(mktemp -d "${TMPDIR:-/tmp}/cfo-test.XXXXXX")
 trap 'rm -rf "$T"' EXIT
 export HOME="$T/home" CODEFO_CONFIG_DIR="$T/home/.config/codefo" GIT_CONFIG_NOSYSTEM=1
+export CFO_TOOLS=''   # Ponytail and Graphify have their own tests: test_tools.sh
 mkdir -p "$HOME"
 git config --global user.name tester; git config --global user.email tester@example.invalid
 git config --global init.defaultBranch main

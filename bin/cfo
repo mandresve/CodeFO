@@ -19,6 +19,10 @@ LANE_DIR="$CONF_DIR/lanes"
 STATE_DIR="$CONF_DIR/state"      # state/<project>/<task>: the server and lane of the task's last run
 LIMIT_DIR="$CONF_DIR/limits"     # limits/<lane>: touched when the lane's provider ran out of quota
 LIMIT_MINUTES=60                 # how long such a lane gets no new task, unless --lane asks for it
+GRAPHIFY_HOME="$CONF_DIR/tools/graphify"   # Graphify's own Python environment
+GRAPHIFY_VERSION=0.9.131         # the version cfo map was tested with
+PONYTAIL_REPO=https://github.com/DietrichGebert/ponytail.git
+TOOLS_DEFAULT='ponytail graphify'
 
 # ---- defaults (machine config, then a server's file, then the project config override them) ----
 HOST=""                      # user@server, or "local" (everything runs on this machine: tests, a laptop-only setup)
@@ -122,11 +126,11 @@ valid_id() {   # valid_id task|name|int VALUE — dies unless VALUE is safe to p
 }
 # A lock on this machine around "choose a slot, then register it", so two cfo processes never take the same slot.
 # Stale after 10 minutes (starting a model can take a few).
-lock() { mkdir -p "$CONF_DIR"; i=0; while ! mkdir "$CONF_DIR/lock" 2>/dev/null; do
-    if [ -n "$(find "$CONF_DIR/lock" -maxdepth 0 -mmin +10 2>/dev/null)" ]; then rmdir "$CONF_DIR/lock" 2>/dev/null; continue; fi
-    i=$((i + 1)); [ $i -lt 900 ] || die "another cfo holds $CONF_DIR/lock (remove it if no cfo is running)"; sleep 1; done
-  trap 'rmdir "$CONF_DIR/lock" 2>/dev/null' EXIT; }
-unlock() { rmdir "$CONF_DIR/lock" 2>/dev/null || true; trap - EXIT; }
+lock() { LOCK=${1:-$CONF_DIR/lock}; mkdir -p "$(dirname "$LOCK")"; i=0; while ! mkdir "$LOCK" 2>/dev/null; do   # lock [DIR]
+    if [ -n "$(find "$LOCK" -maxdepth 0 -mmin +10 2>/dev/null)" ]; then rmdir "$LOCK" 2>/dev/null; continue; fi
+    i=$((i + 1)); [ $i -lt 900 ] || die "another cfo holds $LOCK (remove it if no cfo is running)"; sleep 1; done
+  trap 'rmdir "$LOCK" 2>/dev/null' EXIT; }
+unlock() { rmdir "$LOCK" 2>/dev/null || true; trap - EXIT; }
 inlist() { case " $2 " in *" $1 "*) return 0 ;; esac; return 1; }   # inlist WORD "list of words"
 
 # ---- servers: ~/.config/codefo/servers/<alias>.conf. Without any, the machine config's HOST is server "default" ----
@@ -266,8 +270,9 @@ load_project() {
     ( cmd_init ) || exit 1
   fi
   NAME=""; MAIN=main; SETUP=":"; GATE="sh .codefo/gate.sh"; TEST="true"; PROTECTED='^(AGENTS\.md|CLAUDE\.md|\.codefo/)'
-  CONTEXT_FILES="AGENTS.md"; LANES=local; USE=""
+  CONTEXT_FILES="AGENTS.md"; LANES=local; USE=""; TOOLS=$TOOLS_DEFAULT
   . ./.codefo/config
+  TOOLS=${CFO_TOOLS-$TOOLS}
   [ -n "$NAME" ] || die ".codefo/config: NAME is empty"
   load_setup
 }
@@ -436,9 +441,101 @@ cmd_doctor() {
       k=$((k + 1)); done
   done
   if git rev-parse --show-toplevel >/dev/null 2>&1; then
-    if [ -f "$(git rev-parse --show-toplevel)/.codefo/config" ]; then say "project: $(sed -n "s/^NAME='*\([A-Za-z0-9._-]*\).*/\1/p" "$(git rev-parse --show-toplevel)/.codefo/config")"; else say "project: not initialised (cfo init)"; fi
+    if [ -f "$(git rev-parse --show-toplevel)/.codefo/config" ]; then say "project: $(sed -n "s/^NAME='*\([A-Za-z0-9._-]*\).*/\1/p" "$(git rev-parse --show-toplevel)/.codefo/config")"; ( project_tools; tools_show ); else say "project: not initialised (cfo init)"; fi
   else say "project: this folder is not under git (cfo init sets up both)"; fi
   return $ok
+}
+
+# ---- the captain's tools: Ponytail (write less code) and Graphify (look code up in a map instead of reading files). Both are on
+# in every project; TOOLS in .codefo/config says which, CFO_TOOLS overrides it for one command. They need no server.
+project_tools() {   # the project's NAME and TOOLS
+  ROOT=$(project_root); cd "$ROOT" || exit 1; [ -f .codefo/config ] || die "this project does not use CodeFO yet: cfo init"
+  NAME=""; TOOLS=$TOOLS_DEFAULT; . ./.codefo/config; TOOLS=${CFO_TOOLS-$TOOLS}
+}
+ponytail_state() {   # on, off (somebody turned it off), missing, or none (no Claude Code here), for the project in this folder
+  command -v claude >/dev/null 2>&1 || { echo none; return; }
+  c=${CLAUDE_CONFIG_DIR:-$HOME/.claude}
+  for f in .claude/settings.local.json .claude/settings.json "$c/settings.json"; do
+    case "$(grep -o '"ponytail@ponytail" *: *[a-z]*' "$f" 2>/dev/null)" in
+      *true) if grep -q '"ponytail@ponytail"' "$c/plugins/installed_plugins.json" 2>/dev/null; then echo on; else echo missing; fi; return ;;
+      *false) echo off; return ;; esac
+  done; echo missing
+}
+tools_missing() {   # the tools of the project that cfo tools can still add
+  for t in $TOOLS; do case "$t" in ponytail) [ "$(ponytail_state)" != missing ] || printf 'ponytail ' ;;
+    graphify) [ -x "$GRAPHIFY_HOME/bin/graphify" ] || printf 'graphify ' ;; esac; done
+}
+tools_show() {
+  for t in $TOOLS; do case "$t" in
+    ponytail) case "$(ponytail_state)" in on) say "ponytail: on in this project" ;; off) say "ponytail: off in Claude Code's settings (claude plugin enable ponytail@ponytail --scope local)" ;;
+      none) say "ponytail: no Claude Code here; the crew still follows its rules" ;; *) say "ponytail: not installed (cfo tools)" ;; esac ;;
+    graphify) if [ -x "$GRAPHIFY_HOME/bin/graphify" ]; then say "graphify: on (cfo map)"; else say "graphify: not installed (cfo tools)"; fi ;;
+    *) warn "unknown tool '$t' in TOOLS (ponytail, graphify)" ;; esac; done
+}
+install_ponytail() {   # for this project on this machine only: the setting is personal and stays out of git
+  say "installing Ponytail (a Claude Code plugin, $PONYTAIL_REPO)"
+  { claude plugin marketplace add "$PONYTAIL_REPO" && claude plugin install ponytail@ponytail --scope local; } </dev/null >"$CONF_DIR/tools.log" 2>&1 ||
+    { warn "Ponytail was not installed ($CONF_DIR/tools.log). Try again with: cfo tools"; return; }
+  git check-ignore -q .claude/settings.local.json || { x=$(git rev-parse --git-path info/exclude); mkdir -p "$(dirname "$x")"; echo '.claude/settings.local.json' >> "$x"; }
+  say "Claude Code loads it in its next session here"
+}
+install_graphify() {   # its own environment, with a Python it supports, or the one uv brings
+  say "installing Graphify $GRAPHIFY_VERSION (160 MB in $GRAPHIFY_HOME)"
+  mkdir -p "$CONF_DIR/tools"; rm -rf "$GRAPHIFY_HOME"; pkg="graphifyy==$GRAPHIFY_VERSION"; : > "$CONF_DIR/tools.log"
+  for p in python3.13 python3.12 python3.11 python3.14 python3; do
+    "$p" -c 'import sys; sys.exit(not (3, 11, 5) <= sys.version_info[:3] < (3, 15))' 2>/dev/null || continue
+    "$p" -m venv "$GRAPHIFY_HOME" >>"$CONF_DIR/tools.log" 2>&1 &&
+      "$GRAPHIFY_HOME/bin/python" -m pip install -q --disable-pip-version-check "$pkg" >>"$CONF_DIR/tools.log" 2>&1 && return
+    rm -rf "$GRAPHIFY_HOME"; break
+  done
+  if command -v uv >/dev/null 2>&1; then
+    uv venv -q --python 3.12 "$GRAPHIFY_HOME" >>"$CONF_DIR/tools.log" 2>&1 &&
+      uv pip install -q --python "$GRAPHIFY_HOME/bin/python" "$pkg" >>"$CONF_DIR/tools.log" 2>&1 && return
+    rm -rf "$GRAPHIFY_HOME"
+  fi
+  warn "Graphify was not installed: it needs Python 3.11.5 to 3.14, or uv, and a network ($CONF_DIR/tools.log). Try again with: cfo tools"
+}
+cmd_tools() {   # cfo tools — install what TOOLS names and is missing here; always ends well, since a project works without them
+  ensure_git; project_tools; mkdir -p "$CONF_DIR"
+  for t in $(tools_missing); do install_$t; done
+  tools_show
+  if ( map_fresh ) && [ -n "$(git status --porcelain -- graphify-out)" ]; then say "map: graphify-out/ is up to date; commit it with your next change"; fi
+}
+# The map is in the project, graphify-out/, and goes into git: graph.json and GRAPH_REPORT.md; Graphify's cache does not. graph.json is
+# one line of many MB, so the files next to it keep it out of git diff and of rg.
+map_fresh() {   # bring the project's map up to date when the code changed; 1 when there is none. Needs project_tools
+  inlist graphify "$TOOLS" && [ -x "$GRAPHIFY_HOME/bin/graphify" ] || return 1
+  m="$CONF_DIR/maps/$NAME-$(printf %s "$ROOT" | cksum | cut -d' ' -f1)"; rc=0; set -- . ':(exclude)graphify-out'
+  lock "$m.lock"
+  now=$({ echo "$GRAPHIFY_VERSION"; git ls-files -s -- "$@"; git diff -- "$@"; git ls-files -o --exclude-standard -z -- "$@" | xargs -0 cksum; } 2>/dev/null </dev/null | cksum)
+  if [ ! -f graphify-out/graph.json ] || [ "$now" != "$(cat "$m.stamp" 2>/dev/null)" ]; then
+    had=0; [ ! -e graphify-out ] || had=1
+    # --force: a map with fewer symbols than before is right when code was deleted.
+    if "$GRAPHIFY_HOME/bin/graphify" update . --force >"$m.log" 2>&1 && [ -f graphify-out/graph.json ]; then
+      printf '%s\n' '*' '!.gitignore' '!.gitattributes' '!.ignore' '!graph.json' '!GRAPH_REPORT.md' > graphify-out/.gitignore
+      echo 'graph.json -diff -merge linguist-generated' > graphify-out/.gitattributes; echo 'graph.json' > graphify-out/.ignore
+      echo "$now" > "$m.stamp"
+      [ -z "$(find graphify-out/graph.json -size +100000)" ] || warn "the map is over 50 MB and GitHub refuses files over 100 MB: list third-party folders in .graphifyignore"
+    else rc=1; [ $had = 1 ] || rm -rf graphify-out; fi
+  fi
+  unlock; return $rc
+}
+MAP_USAGE='usage: cfo map def NAME | callers NAME | callees NAME | outline FILE | importers FILE | tests NAME | chain FROM TO   (tens of tokens)
+       cfo map explain NAME | path A B | query "QUESTION" [--budget N]   (up to 2,000)'
+# Code only: no model is called and nothing leaves the machine.
+unset GRAPHIFY_OUT; export GRAPHIFY_BACKEND=none GRAPHIFY_VIZ_NODE_LIMIT=0 GRAPHIFY_QUERY_LOG_DISABLE=1
+cmd_map() {   # cfo map LOOKUP... — ask Graphify's map of the code, brought up to date first when the code changed
+  case "${1:-}" in def|callers|callees|outline|importers|tests|chain|explain|path|query) ;; *) die "$MAP_USAGE" ;; esac
+  project_tools
+  inlist graphify "$TOOLS" || die "this project does not use Graphify (TOOLS in .codefo/config)"
+  [ -x "$GRAPHIFY_HOME/bin/graphify" ] || die "Graphify is not installed here: cfo tools"
+  ( map_fresh ) || die "no map: there is no code here that Graphify reads, or it failed (logs in $CONF_DIR/maps)"
+  # A long answer is cut at about 2,000 tokens: the whole of it stays in a file, for the rare time it is needed.
+  find "$CONF_DIR/maps" -name 'answer.*' -mmin +1440 -exec rm -f {} + 2>/dev/null
+  o="$CONF_DIR/maps/answer.$$"; "$GRAPHIFY_HOME/bin/graphify" "$@" > "$o" 2>&1; rc=$?
+  if [ "$(wc -c < "$o")" -le 8000 ]; then cat "$o"; rm -f "$o"
+  else LC_ALL=C awk '{ n += length($0) + 1 } n > 8000 { exit } { print }' "$o"; say "(cut at 8 KB of $(($(wc -c < "$o") / 1024)); ask for less, or see $o)"; fi
+  return $rc
 }
 
 # ---- commands: project ----
@@ -478,13 +575,13 @@ choose_lanes() {   # the lanes this project accepts. A lane that sends code to a
   done
   picked=${picked# }; printf '%s' "${picked:-local}" > "$CONF_DIR/lanes.pick"
 }
-LANES_OK=""
+LANES_OK=""; NO_TOOLS=0
 clean_name() { printf '%s' "$1" | LC_ALL=C tr -cs 'A-Za-z0-9._-' '-' | sed 's/^[-.]*//;s/-*$//'; }
-cmd_init() {   # cfo init [name] [--yes] [--test CMD] [--main BRANCH] [--lanes 'a b'] — any folder: git, settings, servers
+cmd_init() {   # cfo init [name] [--yes] [--test CMD] [--main BRANCH] [--lanes 'a b'] [--no-tools] — any folder: git, settings, servers
   name=""; testcmd=""; main=""; lanes=""
   while [ $# -gt 0 ]; do case "$1" in --yes|-y) YES=1; shift ;; --test) testcmd=${2:?--test CMD}; shift 2 ;;
     --main) main=${2:?--main BRANCH}; shift 2 ;; --lanes) lanes=${2:?--lanes LIST}; shift 2 ;;
-    -*) die "unknown option $1" ;; *) name=$1; shift ;; esac; done
+    --no-tools) NO_TOOLS=1; shift ;; -*) die "unknown option $1" ;; *) name=$1; shift ;; esac; done
   for l in $lanes; do valid_id name "$l"; done
   ensure_git
   if [ -z "$(server_names)" ] && interactive && [ "$WIZARD" = 0 ]; then
@@ -515,6 +612,11 @@ cmd_init() {   # cfo init [name] [--yes] [--test CMD] [--main BRANCH] [--lanes '
     [ -z "$testcmd" ] || printf '\n- Tests: `%s`\n' "$testcmd" >> AGENTS.md
     say "wrote AGENTS.md (fill in the project part)"; fi
   [ -f .codefo/tasks/TEMPLATE.md ] || cp "$CFO_HOME/templates/task.md" .codefo/tasks/TEMPLATE.md
+  [ "$NO_TOOLS" = 0 ] || set_conf .codefo/config TOOLS ""
+  project_tools
+  if [ -n "$(tools_missing)" ]; then
+    if yesno "Add Ponytail (less code) and Graphify (a map of the code) here? They save the captain's tokens" y; then ( cmd_tools ); else set_conf .codefo/config TOOLS ""; fi
+  else ( map_fresh ); fi
   up=""
   if [ -n "$(server_names)" ]; then
     load_project; probe_servers $SERVERS
@@ -547,11 +649,12 @@ cmd_init() {   # cfo init [name] [--yes] [--test CMD] [--main BRANCH] [--lanes '
 init_commit() {   # commit CodeFO's files, and only those, on MAIN; 1 when they are left for the user to commit
   [ "$YES" = 1 ] || interactive || return 1
   b=$(sed -n "s/^MAIN='*\([A-Za-z0-9._/-]*\).*/\1/p" .codefo/config | tail -1)
-  [ -n "$(git status --porcelain -- .codefo AGENTS.md)" ] || return 0
+  set -- .codefo AGENTS.md; [ ! -f graphify-out/graph.json ] || git check-ignore -q graphify-out/graph.json || set -- "$@" graphify-out
+  [ -n "$(git status --porcelain -- "$@")" ] || return 0
   [ "$(git symbolic-ref -q --short HEAD)" = "$b" ] || { say "you are not on $b: commit .codefo/ and AGENTS.md there"; return 1; }
-  yesno "Commit CodeFO's files (.codefo/, AGENTS.md; nothing else)?" y || return 1
-  git add .codefo AGENTS.md && commit_as -q -m "Add CodeFO" -- .codefo AGENTS.md || { warn "could not commit CodeFO's files"; return 1; }
-  say "committed .codefo/ and AGENTS.md on $b"
+  yesno "Commit CodeFO's files ($*; nothing else)?" y || return 1
+  git add "$@" && commit_as -q -m "Add CodeFO" -- "$@" || { warn "could not commit CodeFO's files"; return 1; }
+  say "committed $* on $b"
 }
 
 # ---- guided setup: cfo start. Safe to run again: it shows what is there and only adds.
@@ -679,7 +782,8 @@ cmd_start() {   # cfo start [--yes] [--local] [--server user@host] [--crew 'open
   while [ $# -gt 0 ]; do case "$1" in --yes|-y) YES=1; shift ;;
     --local) [ -n "$START_WHERE" ] && START_WHERE=both || START_WHERE=local; shift ;;
     --server) START_HOST=${2:?--server user@host}; [ -n "$START_WHERE" ] && START_WHERE=both || START_WHERE=remote; shift 2 ;;
-    --crew) CREW=${2:?--crew LIST}; shift 2 ;; *) die "usage: cfo start [--yes] [--local] [--server user@host] [--crew 'kilo codex claude opencode']" ;; esac; done
+    --crew) CREW=${2:?--crew LIST}; shift 2 ;; --no-tools) NO_TOOLS=1; shift ;;
+    *) die "usage: cfo start [--yes] [--local] [--server user@host] [--crew 'kilo codex claude opencode'] [--no-tools]" ;; esac; done
   for a in $CREW; do case "$a" in kilo|codex|claude|opencode) ;; *) die "unknown agent '$a' (kilo, codex, claude, opencode)" ;; esac; done
   [ "$YES" = 1 ] || interactive || die "cfo start asks questions: run it in a terminal, or use --yes with --local, --server and --crew"
   WIZARD=1
@@ -690,7 +794,7 @@ cmd_start() {   # cfo start [--yes] [--local] [--server user@host] [--crew 'open
   case "$h/" in "${here%/}/"*) say "go to your project's folder and run: cfo init"; here="" ;; esac
   [ "$here" != "$(cd "$CFO_HOME" && pwd -P)" ] || { say "this is CodeFO's own folder: go to your project's folder and run: cfo init"; here=""; }
   if [ -n "$here" ]; then
-    if in_git && [ -f "$(git rev-parse --show-toplevel)/.codefo/config" ]; then say "this project already uses CodeFO"
+    if in_git && [ -f "$(git rev-parse --show-toplevel)/.codefo/config" ]; then say "this project already uses CodeFO"; [ "$NO_TOOLS" = 1 ] || ( cmd_tools )
     elif yesno "Set up this folder as a project? ($here)" y; then cmd_init || true
     else say "later, in your project's folder: cfo init"; fi
   fi
@@ -952,7 +1056,7 @@ run_task() {
   fi
   sync_server >/dev/null || { unlock; die "sync with $P_SERVER failed"; }
   rcp "$file" "$PDIR/work/task-$task.md" || { unlock; die "cannot copy the task file to $P_SERVER"; }
-  prompt=$(sed -e "s/@TASK@/$task/g" -e "s|@CONTEXT@|$CONTEXT_FILES|g" "$CFO_HOME/templates/agent_prompt.txt" | tr '\n' ' ')
+  prompt=$(sed -e "s/@TASK@/$task/g" -e "s|@CONTEXT@|$CONTEXT_FILES|g" "$CFO_HOME/templates/agent_prompt.txt" | { if inlist ponytail "$TOOLS"; then cat; else grep -v '^Write the least code'; fi; } | tr '\n' ' ')
   [ "$L_COMMIT" = cfo ] && prompt="$prompt Your sandbox cannot write .git: do not commit or push; CodeFO commits and pushes your changes when you end. Still run the gate and write the report."
   rsh_in "cd $PDIR && TASK=$(q "$task") PROJECT=$(q "$NAME") LANE=$(q "$P_LANE") ALIAS=$(q "$P_SERVER") LLM_PORT=$LLM_PORT INSTANCES=$S_INSTANCES RUNNING=\$HOME/$REMOTE_ROOT/running SECRETS=\$HOME/$REMOTE_ROOT/secrets.env AGENT_PATH=$(agent_path) CFO_MAIN=$(q "$MAIN") CFO_SETUP=$(q "$SETUP") CFO_GATE=$(q "$GATE") CFO_PROMPT=$(q "$prompt") CFO_MODEL=$(q "$L_MODEL") CFO_AGENT_CMD=$(q "$L_CMD") CFO_COMMIT=$(q "$L_COMMIT") CFO_EMPTY=$EMPTY CFO_EFFORT=$(q "$effort") KILO_MODEL=$(q "$kilo_model") OC_MODEL=$(q "$oc_model") GIT_AUTHOR_NAME=$(q "$AGENT_NAME") GIT_AUTHOR_EMAIL=$(q "$AGENT_EMAIL") GIT_COMMITTER_NAME=$(q "$AGENT_NAME") GIT_COMMITTER_EMAIL=$(q "$AGENT_EMAIL") sh -s" <<'EOF' || { unlock; die "the agent did not start on $P_SERVER"; }
 set -e
@@ -1245,9 +1349,12 @@ cmd_merge() {   # cfo merge TASK — stage the agent's branch as a merge into MA
   MAIN=$(sed -n "s/^MAIN='*\([A-Za-z0-9._/-]*\).*/\1/p" .codefo/config | tail -1); MAIN=${MAIN:-main}
   ref="codefo/agent/$task"
   git rev-parse -q --verify "$ref" >/dev/null || die "no $ref here: cfo fetch $task first"
-  [ -z "$(git status --porcelain --untracked-files=no)" ] || die "commit or stash local changes first"
+  [ -z "$(git status --porcelain --untracked-files=no -- . ':(exclude)graphify-out')" ] || die "commit or stash local changes first"
+  # A map that changed since the last commit never blocks a merge: it goes back, and is made again from the merged code.
+  if git ls-files --error-unmatch graphify-out >/dev/null 2>&1; then git reset -q -- graphify-out; git checkout -q -- graphify-out 2>/dev/null; fi
   git checkout -q "$MAIN" || die "cannot check out $MAIN"
   git merge --no-ff --no-commit "$ref" >/dev/null 2>&1 || { git merge --abort 2>/dev/null; die "merge conflicts: merge $ref by hand"; }
+  ( project_tools; map_fresh ) && git add graphify-out 2>/dev/null && say "the map of the code (graphify-out/) is up to date in this merge"
   say "merged $ref into the working tree (not committed). Run the project's full checks, fix, then commit and push. Then: cfo rate $task good (as it came) or fixed (you corrected it)."
 }
 
@@ -1323,6 +1430,7 @@ cmd_plan() {
     printf '  %-14s %s free of %s   up to %-6s  %s\n' "$l" "$free" "$cap" "$L_TAKES" "${rec:-no record yet}; $(reviews_of "$l")$(lane_limited "$l" && echo '; out of quota: resting')"
   done
   say "farm"; for s in $FARM_SERVERS; do [ "$(fact "$s" state)" = up ] && use_server "$s" && has_role farm && printf '  %-14s %s cpus, load %s\n' "$s" "$(fact "$s" cpus)" "$(fact "$s" load)"; done
+  m=$(tools_missing); [ -z "$m" ] || say "tools: ${m}missing here: cfo tools"
   say "tasks not run yet"; ready=""; nready=0; n=0
   for f in .codefo/tasks/*.md; do
     t=$(basename "$f" .md); [ -f "$f" ] && [ "$t" != TEMPLATE ] && [ ! -f "$STATE_DIR/$NAME/$t" ] || continue
@@ -1450,11 +1558,12 @@ usage() {
   cat <<EOF
 cfo $CFO_VERSION — CodeFO: delegate coding and testing to the local models and CPUs of your servers
 
-First:    start [--yes] [--local] [--server user@host] [--crew LIST]   guided setup: servers, crew, project
+First:    start [--yes] [--local] [--server user@host] [--crew LIST] [--no-tools]   guided setup: servers, crew, project
 Machine:  setup user@host [key] | doctor | install-skill | agent install opencode [--on ALIAS]
 Servers:  servers | server add ALIAS user@host|local [--gpus N] [--slots N] [--root DIR] [--port P] [--roles R] [--managed yes|no]
           server rm ALIAS | server install|up|down|status|bench|tunnel [port]|untunnel [--on ALIAS]
-Project:  init [name] [--yes] [--test CMD] [--main BRANCH] [--lanes L] | sync | gate | use [SETUP] | setups new NAME [--servers 'a b'] [--lanes L] [--farm 'a b']
+Project:  init [name] [--yes] [--test CMD] [--main BRANCH] [--lanes L] [--no-tools] | tools | sync | gate | use [SETUP] | setups new NAME [--servers 'a b'] [--lanes L] [--farm 'a b']
+Code:     map def|callers|callees|outline|importers|tests|chain|explain|path|query ...   look code up instead of reading files
 Plan:     plan   free slots, each lane's record, the tasks ready to run
 Crew:     crew [TASK]   who is best for a task and why | rate TASK good|fixed|bad [NOTE]   your verdict, which the ranking learns from
 Agent:    run TASK [file] [--lane L] [--on A] | queue TASK... [--after 'A B'] [--poll S] | status [TASK] | wait TASK... [--any] [--poll S]
@@ -1482,6 +1591,8 @@ case "${1:-help}" in
   servers) shift; cmd_servers "$@" ;;
   server) shift; cmd_server "$@" ;;
   init) shift; cmd_init "$@" ;;
+  tools) cmd_tools ;;
+  map) shift; cmd_map "$@" ;;
   sync) cmd_sync ;;
   use) shift; cmd_use "$@" ;;
   setups) shift; cmd_setups "$@" ;;

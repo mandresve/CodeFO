@@ -106,6 +106,10 @@ cfo merge add-search                         # review, run your full checks, com
 any code goes to a provider, and can be run again to add servers or crew. In another project, `cfo init` is enough:
 with no git it offers to set it up, leaving secrets and huge files out.
 
+Every project also gets two tools that save the captain's tokens: [Graphify](https://github.com/Graphify-Labs/graphify), a map of the code
+to look things up instead of reading files (`cfo map`), and [Ponytail](https://github.com/DietrichGebert/ponytail), which keeps the code
+written, by the captain and by the crew, to what the task needs. `--no-tools` leaves them out.
+
 ## 📊 Measured, not promised
 
 CodeFO was built and measured while developing a **native-3D strategy game in C++17**: a pure, deterministic
@@ -189,6 +193,8 @@ done, what is ready to run and what would sit idle.
 | | `cfo servers` | Probe every server at once: CPUs, load, memory, GPUs, model, agents |
 | | `cfo setups new <name> --servers 'a b'` · `cfo use <name>` | A project's named setup (committed), and the active one |
 | **Project** | `cfo init [name] [--yes]` | Prepare any folder: git if missing, `.codefo/` (config, gate, tasks), `AGENTS.md`, sync |
+| | `cfo tools` | Install what saves the captain's tokens and is missing here: Ponytail and Graphify (`cfo init` already does; `--no-tools` leaves them out) |
+| | `cfo map outline <file>` · `def\|callers\|tests <name>` · `query "…"` | Look code up in a map instead of reading files; always up to date |
 | | `cfo sync` · `cfo gate` | Push `main` to the server · run the gate locally |
 | **Plan** | `cfo plan` | Free slots, each lane's record, farm CPUs, the specs ready to run, idle slots |
 | **Crew** | `cfo crew [task]` | Who is best for a task and why; without a task, what each lane is good at |
@@ -243,6 +249,7 @@ The reference setup is what CodeFO is polished on first. Every part of it can be
 | `docs/` | Manual, guides, lessons, media |
 | `tests/test_cfo.sh` | End-to-end test: a throwaway "server" and a fake agent run the full loop, lanes, presets and empty runs (59 checks) |
 | `tests/test_start.sh` | First contact: folders without git or in disorder, the guided setup, OpenCode, sizes, plan, lanes out of quota, the crew ranking, effort (90 checks) |
+| `tests/test_tools.sh` | Ponytail and Graphify: new and older projects, the map in git and in merges, off, no network (31 checks) |
 | `tests/test_multi.sh` | Several fake servers: setups, scheduling, queue, distributed farm, per-GPU instances, unmanaged models (56 checks) |
 
 ## 🛣️ Roadmap

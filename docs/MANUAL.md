@@ -182,6 +182,7 @@ This creates:
 | `.codefo/gate.sh` | keep it as is, or replace it. Its contract: exit 0 and a last line of `GATE: PASS` |
 | `AGENTS.md` | fill in "This project": language, commands, layout, conventions, pitfalls. Keep it short |
 | `.codefo/tasks/TEMPLATE.md` | nothing: copy it for each task |
+| `graphify-out/` | nothing: the map of the code, once there is code. CodeFO keeps it up to date |
 
 Example `TEST` lines:
 ```sh
@@ -202,6 +203,18 @@ Before you delegate, check that the tests really pass on the server:
 ```sh
 cfo farm -- 'sh -c "$TEST"'      # or write the command out
 ```
+
+### 4.1 Ponytail and Graphify
+Both save the captain's tokens and are on in every project (`TOOLS` in `.codefo/config`; `TOOLS=''` or `cfo init --no-tools` turns them off).
+
+| | What it is | Where it goes |
+|---|---|---|
+| [Graphify](https://github.com/Graphify-Labs/graphify) | a map of the code, for `cfo map`. Code is read on this machine, without a model | the program in `~/.config/codefo/tools` (160 MB; needs Python 3.11.5–3.14 or `uv`); the map in `graphify-out/`, committed |
+| [Ponytail](https://github.com/DietrichGebert/ponytail) | a Claude Code plugin: write only the code the task needs. The crew gets its rules in its prompt | on for this project on this machine, from Claude Code's next session |
+
+- `cfo tools` adds what is missing: in a project from before, or after cloning one on a new machine.
+- Large folders of other people's code make the map bigger and less useful: list them in `.graphifyignore`, e.g. `third_party`.
+- If git reports a conflict in `graphify-out/`, take either side and run any `cfo map` lookup: the map is made again from the code.
 
 ## 5. Your first task
 
@@ -331,6 +344,7 @@ captain uses the same commands.
 | `task X is large and no lane here takes that` | Split it into tasks of up to ~200 lines (a task without `Size:` counts as medium), or allow a stronger lane in `LANES` |
 | `FAILED, nothing delivered` | The agent ended without commits or a report, even if it said exit 0, and the automatic second try did too. Write a smaller or more exact spec, or do it yourself. `cfo log <task>` shows why |
 | `the provider's limit ran out` | A free or metered lane is out of quota and no other lane in `LANES` takes the task's size (or it was run with `--lane`): run it again later, or with another `--lane` |
+| `Graphify was not installed` | It needs Python 3.11.5 to 3.14, or `uv`, and a network. Install one (`brew install uv`) and run `cfo tools` |
 | `cfo: command not found` | The link isn't on `PATH`. Run `ln -s <CodeFO>/bin/cfo ~/.local/bin/cfo` |
 
 ## 9. Uninstall
@@ -345,7 +359,7 @@ On the server:
 ```sh
 ~/codefo/llm/stop.sh; rm -rf ~/codefo
 ```
-In a project: delete `.codefo/` and `AGENTS.md`, then run `git remote remove codefo`.
+In a project: run `claude plugin uninstall ponytail@ponytail --scope local`, delete `.codefo/`, `graphify-out/` and `AGENTS.md`, then run `git remote remove codefo`.
 
 ---
 

@@ -15,6 +15,7 @@ change to CodeFO, serves this one.
   reading long output belong to the crew and the farm.
 - Keep what reaches you short: write specs that name places instead of pasting code, read reports and diffs instead of logs, wait
   in the background, and trust CodeFO's placement instead of studying it for each task.
+- Look code up, do not read it: `cfo map` ("The captain's tools" below).
 - Saving never means skipping the review: an error that reaches main costs more tokens than it saved.
 - A new feature of CodeFO must cost the captain less than it saves. If it needs attention on every task, automate it.
 
@@ -43,6 +44,18 @@ change to CodeFO, serves this one.
    gate may run a subset), commit, push, `cfo rate <id>`. Record in the project log what the model did and what you fixed.
    A run that delivers nothing (no commits, no report) is tried once more by `cfo wait`; you hear only of the second failure.
 7. If a task fails twice, split it or do it yourself and note why, so the next spec is sized better.
+
+## The captain's tools
+
+Every project has both from `cfo init`; in an older project, or on a new machine, `cfo plan` says what is missing and `cfo tools` adds it.
+
+- **Graphify, through `cfo map`:** a map of the code, always up to date, no model involved. Before you open a file to write a spec or to
+  review: `cfo map outline FILE` (its symbols with their lines: 2 KB instead of 268 KB in Dominion's largest file), then read only those
+  lines. `def NAME`, `callers NAME`, `tests NAME` for one symbol; `query "…"` last, it costs up to 2,000 tokens. It does not read every
+  file well: when the map has nothing, use `grep -n` before you conclude that something does not exist. Never open `graphify-out/graph.json`.
+  The map is committed: `cfo merge` renews it inside the merge; otherwise commit `graphify-out/` with your change.
+- **Ponytail:** a Claude Code plugin that keeps the code you write to what the task needs; its rules are in the crew's prompt too, so
+  the diffs you review are shorter. In a spec, name the helper to reuse. `/ponytail-review` looks for what to cut in a diff.
 
 ## What to delegate
 
@@ -114,9 +127,9 @@ free slots, each lane's record, the farm's CPUs, the specs that are ready and th
 ## Commands
 
 `cfo help` lists them. The ones you use every task: `plan`, `crew`, `rate`, `run`, `queue`, `wait` (background), `status`, `fetch`, `merge`,
-`farm`, `servers`, `ledger` (history with durations: use it to size tasks and to tell the user what delegation costs).
+`map`, `farm`, `servers`, `ledger` (history with durations: use it to size tasks and to tell the user what delegation costs).
 
 ## Working on CodeFO itself
 
-POSIX sh only (macOS and Linux), English everywhere. Every change keeps `sh tests/test_cfo.sh` and `sh tests/test_start.sh` green; add a check
+POSIX sh only (macOS and Linux), English everywhere. Every change keeps `sh tests/test_cfo.sh`, `test_start.sh`, `test_multi.sh` and `test_tools.sh` green; add a check
 there for new behaviour. Docs move with the code. Keep the CLI one file.

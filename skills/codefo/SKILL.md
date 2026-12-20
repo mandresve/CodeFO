@@ -11,6 +11,8 @@ coordinator's guide: the loop, what to delegate, and the rules. Read `docs/TASKS
 
 **Golden rule, never to be changed:** the captain saves as many of its own tokens as it can, and the crew does the heavy work. Decide, specify and review; delegate the rest.
 
+**Look code up, do not read it.** In a CodeFO project, before opening a source file: `cfo map outline FILE`, then read only the lines you need; `cfo map def|callers|tests NAME` for one symbol; `cfo map query "…"` last (up to 2,000 tokens). When the map has nothing, `grep -n` before concluding that something does not exist. Never open `graphify-out/graph.json` (one line of many MB). If `cfo map` or `cfo plan` says a tool is missing, run `cfo tools` (Graphify and the Ponytail plugin, on by default in every project). Commit `graphify-out/` with your changes.
+
 ## Quick path
 
 1. **Check the server.** Run `cfo doctor`.
