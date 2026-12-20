@@ -54,7 +54,7 @@ Measured on a copy of Dominion (1,281 files; bytes printed, about 4 per token):
 | where one function is and who calls it (5 functions) | 2,429 (`git grep -nw`) | 1,193 (`def` + `callers`) |
 
 - The saving is in `outline`: it replaces opening a file. For one symbol `grep -n` costs about the same.
-- The map has holes: nothing for `defdb.cpp` (104 KB) and for a header its parser could not read. No answer is not a "no".
+- The map has holes: two symbols for `defdb.cpp` (104 KB), none for a header its parser could not read. No answer is not a "no".
 - `query` printed 30 KB on a small project, so `cfo map` cuts every answer at 8 KB.
 - Refreshing takes 1–2 s on a small project and about 10 s on Dominion, only when the code changed. Without `third_party` the map goes
   from 24 to 8 MB.
