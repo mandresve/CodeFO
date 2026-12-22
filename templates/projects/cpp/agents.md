@@ -1,0 +1,6 @@
+- C++17, CMake 3.16 or newer, standard library only. A new dependency needs the captain's yes.
+- Run: `./build/@SLUG@ info`. Tests: `sh check.sh`; one test: `sh check.sh -R test_version`.
+- `src/core/` is pure: no input, output, clock or global state; random numbers come from a seed that is passed in. `src/main.cpp`: the commands and nothing else, it only reads arguments and prints. `tests/test_<module>.cpp`.
+- A new file in `src/core/` or `tests/` needs no change in CMake. Copy `version` for a new module.
+- Warnings are errors. Ownership with values and `std::unique_ptr`, never `new`.
+- Exit codes: 0 fine, 1 a user error, 2 wrong arguments.
