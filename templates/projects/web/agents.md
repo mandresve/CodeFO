@@ -1,0 +1,6 @@
+- TypeScript (strict), React and Vite. A new dependency needs the captain's yes.
+- Tests: `sh check.sh` (types and vitest); one file: `sh check.sh src/App.test.tsx`.
+- `src/<name>.ts`: rules and data, without React, which is where the logic goes. `src/<Name>.tsx`: one component each. `src/App.tsx` joins them.
+- The test is next to its file: `<name>.test.ts`, `<Name>.test.tsx`. Find things as a person does (`getByRole`, `getByLabelText`), never by class.
+- No `any`, no `!`, no `dangerouslySetInnerHTML`. What comes from outside (storage, network) is `unknown` until it is checked.
+- Every field has a label and everything works with the keyboard. Styles in `src/style.css`, sizes with `--space`.

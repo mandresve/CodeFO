@@ -1,0 +1,6 @@
+- Python 3.9 or newer, standard library only. A new dependency needs the captain's yes.
+- Run: `python3 -m app info`. Tests: `python3 -m unittest discover -s tests -q`; one file: `python3 -m unittest tests.test_cli`.
+- `app/cli.py`: the commands and nothing else. `app/<module>.py`: the rules and the data, which never print. `tests/test_<module>.py`.
+- A new command: a function `cmd_<name>(args)` that returns the exit code, and its parser in `build_parser()`. Copy `info`.
+- What the user can fix raises `UserError` with a message that says how. Exit codes: 0 fine, 1 `UserError`, 2 wrong arguments.
+- Tests never touch the user's files: a `tempfile.TemporaryDirectory()` for each test.

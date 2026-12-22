@@ -6,7 +6,7 @@ MAIN=main                    # the branch agents start from; they never push to 
 SETUP=':'
 # The project's tests, as the agent and the gate run them on the server. Write output to "$WORK", print a summary.
 #   TEST='make test > "$WORK/test.log" 2>&1; tail -n 5 "$WORK/test.log"'
-TEST='sh tests/test_cfo.sh'
+TEST='CFO_TEST_NETWORK=1 sh tests/test_templates.sh && sh tests/test_cfo.sh'
 # The gate the agent must pass ("GATE: PASS" on its last line). The default checks the branch and protected paths, then runs TEST.
 GATE='sh .codefo/gate.sh'
 # Paths an agent must never change (an extended regex on repo-relative paths).

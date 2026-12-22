@@ -1,0 +1,4 @@
+- Language and framework: not chosen yet. The captain fills this in with the first code.
+- Tests: `TEST` in `.codefo/config`.
+- Layout: one line for each folder, once there is code.
+- What the project is for: `docs/BRIEF.md` (read it only if the task says so).

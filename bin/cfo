@@ -293,7 +293,7 @@ load_setup() {
     inlist "$s" "$all" || die "setup '${SETUP_NAME:-(none)}': unknown server '$s' (cfo servers; cfo server add $s user@host)"
   done
   set -- $SERVERS
-  [ $# -gt 0 ] || die "no server configured: run 'cfo start' (or 'cfo server add NAME user@host')"
+  [ $# -gt 0 ] || { [ "${SOLO:-}" != ok ] || return 0; die "nobody to run agents yet. This machine is enough, without a GPU or another server: cfo start --local (a server: cfo server add NAME user@host)"; }
   use_server "$1"
 }
 ensure_remote() {
@@ -426,7 +426,7 @@ cmd_doctor() {
   ok=0
   say "CodeFO $CFO_VERSION at $CFO_HOME"
   names=$(server_names | tr '\n' ' ')
-  [ -n "$(printf %s "$names" | tr -d ' ')" ] || { say "FAIL no server: cfo start (or cfo server add NAME user@host)"; return 1; }
+  [ -n "$(printf %s "$names" | tr -d ' ')" ] || { say "crew: none yet. This machine is enough: cfo start --local (or a server: cfo server add NAME user@host)"; names=""; }
   for s in $names; do
     use_server "$s"; say "== server $s: $HOST (key $KEY)"
     if [ "$HOST" != local ] && [ ! -f "$KEY" ]; then say "FAIL key $KEY missing"; ok=1; fi
@@ -441,7 +441,7 @@ cmd_doctor() {
       k=$((k + 1)); done
   done
   if git rev-parse --show-toplevel >/dev/null 2>&1; then
-    if [ -f "$(git rev-parse --show-toplevel)/.codefo/config" ]; then say "project: $(sed -n "s/^NAME='*\([A-Za-z0-9._-]*\).*/\1/p" "$(git rev-parse --show-toplevel)/.codefo/config")"; ( project_tools; tools_show ); else say "project: not initialised (cfo init)"; fi
+    if [ -f "$(git rev-parse --show-toplevel)/.codefo/config" ]; then say "project: $(sed -n "s/^NAME='*\([A-Za-z0-9._-]*\).*/\1/p" "$(git rev-parse --show-toplevel)/.codefo/config")"; ( project_tools; tools_show; git_access ); else say "project: not initialised (cfo init)"; fi
   else say "project: this folder is not under git (cfo init sets up both)"; fi
   return $ok
 }
@@ -575,14 +575,179 @@ choose_lanes() {   # the lanes this project accepts. A lane that sends code to a
   done
   picked=${picked# }; printf '%s' "${picked:-local}" > "$CONF_DIR/lanes.pick"
 }
+# ---- templates: what a new project starts from. A template is a folder: template.conf, files/, agents.md, tasks/
+# (docs/TEMPLATES.md). The user's own, in ~/.config/codefo/templates, win over the ones that come with CodeFO.
+TEMPLATE_DIR="$CONF_DIR/templates"
+template_names() { for d in "$CFO_HOME"/templates/projects/*/ "$TEMPLATE_DIR"/*/; do [ ! -f "$d/template.conf" ] || basename "$d"; done | grep -vx other | sort -u; echo other; }
+template_path() {   # template_path NAME — its folder
+  valid_id name "$1"
+  for d in "$TEMPLATE_DIR/$1" "$CFO_HOME/templates/projects/$1"; do [ -f "$d/template.conf" ] && { printf '%s' "$d"; return 0; }; done
+  die "no template '$1' (cfo templates lists them)"
+}
+template_get() { ( TITLE=""; TEST=""; SETUP=":"; NEEDS=""; IGNORE=""; QUESTIONS=""; . "$1/template.conf"; eval "printf '%s' \"\$$2\"" ); }   # template_get DIR KEY
+template_new() {   # is the project in this folder still to be written? What a new repository on GitHub brings does not count
+  [ -z "$(ls -A | grep -vxE '\.git|\.gitignore|\.gitattributes|\.codefo|\.claude|\.vscode|\.idea|\.DS_Store|README(\.md)?|LICENSE(\.md|\.txt)?')" ]
+}
+# What every new project is asked, for docs/BRIEF.md. Free text: it only goes into Markdown files.
+BRIEF_QUESTIONS='ABOUT|What will it do, in one sentence
+USERS|Who will use it
+FEATURES|The first things it must do (separate them with ;)
+LIMITS|What it must respect or avoid: platform, data, style (empty: nothing yet)'
+answer() { export "CFOV_$1=$2"; }                     # answer KEY VALUE — goes where a template says @KEY@
+answered() { eval "[ -n \"\${CFOV_$1:-}\" ]"; }
+answer_arg() {   # answer_arg KEY=VALUE, from --set
+  k=${1%%=*}; case "$1" in *=*) ;; *) die "--set wants KEY=VALUE" ;; esac
+  case "$k" in ''|[!A-Z]*|*[!A-Z0-9_]*) die "--set: '$k' is not a key (capital letters, digits, _)" ;; esac
+  answer "$k" "${1#*=}"
+}
+is_word() { printf '%s\n' "$1" | LC_ALL=C grep -qxE '[a-z][a-z0-9_]*'; }
+template_choose() {   # the answer in template; Enter means "other": no starter code, only the documents
+  say ""; say "This folder is empty. What do you want to build?"; n=0
+  for t in $(template_names); do n=$((n + 1)); printf '  %2d) %-10s %s\n' $n "$t" "$(template_get "$(template_path "$t")" TITLE)"; done
+  while :; do ask "Choose (number or name)" "$n"
+    for t in $(template_names); do [ "$t" != "$ANS" ] || { template=$t; return; }; done
+    case "$ANS" in *[!0-9]*) ;; *) [ "$ANS" -lt 1 ] || [ "$ANS" -gt $n ] || { template=$(template_names | sed -n "${ANS}p"); return; } ;; esac
+    say "please answer a number from 1 to $n, or a name"; done
+}
+template_ask() {   # template_ask DIR — the questions that --set did not answer
+  if interactive; then say ""; say "A few questions, so that the documents and the first tasks fit your project. Enter leaves one for later."; fi
+  while IFS='|' read -r k text <&3; do answered "$k" || { ask "$text"; answer "$k" "$ANS"; }; done 3<<E2
+$BRIEF_QUESTIONS
+E2
+  while IFS='|' read -r k def text <&3; do
+    [ -n "$k" ] || continue
+    while :; do
+      if answered "$k"; then eval "ANS=\$CFOV_$k"; else ask "$text" "$def"; fi
+      is_word "$ANS" && { answer "$k" "$ANS"; break; }
+      m="$k: '$ANS' must be one word: small letters without accents, digits and _, a letter first"
+      interactive && ! answered "$k" || die "$m"; say "$m"
+    done; done 3<<E2
+$(template_get "$1" QUESTIONS)
+E2
+}
+fill() {   # fill FILE — print it with each @KEY@ replaced, once; an unknown key stays. Free text only into Markdown
+  case "$1" in *.md) md=1 ;; *) md=0 ;; esac
+  MD=$md awk 'BEGIN { split("ABOUT USERS FEATURES LIMITS", t, " "); for (i in t) text[t[i]] = 1 }
+    { out = ""; s = $0
+      while (match(s, /@[A-Z][A-Z0-9_]*@/)) { k = substr(s, RSTART + 1, RLENGTH - 2)
+        if (("CFOV_" k) in ENVIRON && (ENVIRON["MD"] == 1 || !(k in text))) { out = out substr(s, 1, RSTART - 1) ENVIRON["CFOV_" k]; s = substr(s, RSTART + RLENGTH) }
+        else { out = out substr(s, 1, RSTART + RLENGTH - 2); s = substr(s, RSTART + RLENGTH - 1) } }
+      print out s }' "$1"
+}
+put() {   # put FROM TO — a file of the template into the project; a file that is there already stays
+  if [ -e "$2" ]; then say "  kept your $2"; return 0; fi
+  mkdir -p "$(dirname "$2")" && cp "$1" "$2" || die "cannot write $2"
+  if LC_ALL=C grep -qI '@[A-Z][A-Z0-9_]*@' "$1"; then fill "$1" > "$2" || die "cannot write $2"; fi
+  printf '%s\n' "$2" >> "$CONF_DIR/starter.files"
+}
+template_apply() {   # template_apply NAME PROJECT — the starter files, the documents and the first tasks
+  dir=$(template_path "$1") || exit 1
+  answer NAME "$2"; answer TEMPLATE "$1"; answer DATE "$(date +%Y-%m-%d)"
+  answer SLUG "$(printf '%s' "$2" | tr 'A-Z._' 'a-z--' | sed 's/^[-0-9]*//;s/^$/app/')"
+  template_ask "$dir"
+  list=$(printf '%s\n' "$CFOV_FEATURES" | tr ';' '\n' | sed 's/^ *//;s/ *$//;/^$/d;s/^/- [ ] /')
+  answer FEATURES "${list:-(not said yet)}"
+  for k in ABOUT USERS LIMITS; do answered $k || answer $k "(not said yet)"; done
+  : > "$CONF_DIR/starter.files"
+  [ ! -d "$dir/files" ] || ( cd "$dir/files" && find . -type f ! -name .DS_Store | sed 's|^\./||' | sort ) | while read -r f; do put "$dir/files/$f" "$f"; done
+  put "$CFO_HOME/templates/BRIEF.md" docs/BRIEF.md
+  put "$CFO_HOME/templates/CLAUDE.md" CLAUDE.md
+  if [ ! -e AGENTS.md ]; then
+    { sed '/^<!-- Fill in/,$d' "$CFO_HOME/templates/AGENTS.md"; [ ! -f "$dir/agents.md" ] || fill "$dir/agents.md"; } > AGENTS.md; fi
+  for f in "$dir"/tasks/*.md; do [ ! -f "$f" ] || [ -e ".codefo/tasks/$(basename "$f")" ] || fill "$f" > ".codefo/tasks/$(basename "$f")"; done
+  template_get "$dir" IGNORE | tr ' ' '\n' | while read -r l || [ -n "$l" ]; do [ -z "$l" ] || grep -qxF -- "$l" .gitignore 2>/dev/null || printf '%s\n' "$l" >> .gitignore; done
+  [ ! -f .gitignore ] || echo .gitignore >> "$CONF_DIR/starter.files"
+  say "started from the '$1' template: $(grep -vcx .gitignore "$CONF_DIR/starter.files" | tr -d ' ') files, docs/BRIEF.md with your answers"
+}
+needs_show() {   # needs_show WHERE NEEDS SETUP [remote] — warn when a program of the template is missing or too old there
+  printf '%s\n' "$2" | tr ',' '\n' | while read -r c min; do
+    [ -n "$c" ] || continue
+    if [ -n "${4:-}" ]; then v=$(rsh "PATH=$(agent_path); $3; $c --version 2>&1"); else v=$(sh -c "$3; $c --version" 2>&1 </dev/null); fi
+    v=$(printf '%s\n' "$v" | grep -v 'not found' | grep -oE '[0-9]+\.[0-9]+' | head -1)
+    awk -v a="${v:-0.0}" -v b="$min" 'BEGIN { split(a, x, "."); split(b, y, "."); exit !(x[1] > y[1] + 0 || (x[1] == y[1] + 0 && x[2] + 0 >= y[2] + 0)) }' ||
+      warn "$1 has $([ -n "$v" ] && echo "$c $v" || echo "no $c"), and this template needs $min or newer: install it there, or point SETUP in .codefo/config to it. Until then the tests fail there"
+  done
+}
+may_commit() {   # may_commit BRANCH — somebody agreed to it, and the branch is the one agents start from
+  { [ "$YES" = 1 ] || interactive; } && [ "$(git symbolic-ref -q --short HEAD)" = "$1" ]
+}
+starter_commit() {   # starter_commit BRANCH NAME — the template's files, and only those
+  may_commit "$1" || { say "commit the starter files on $1"; return 0; }
+  while read -r f <&3; do git add -- "$f"; done 3< "$CONF_DIR/starter.files"
+  git diff --cached --quiet || commit_as -q -m "Start from the $2 template" || warn "could not commit the starter files"
+}
+TEMPLATES_USAGE='usage: cfo templates [show NAME | copy NAME NEW]'
+cmd_templates() {   # cfo templates — what a new project can start from; show one; copy one to adapt it
+  case "${1:-}" in
+    '') for t in $(template_names); do d=$(template_path "$t"); case "$d" in "$TEMPLATE_DIR"/*) own=" (yours)" ;; *) own="" ;; esac
+          printf '  %-12s %s%s\n' "$t" "$(template_get "$d" TITLE)" "$own"; done
+        say "in an empty folder: cfo init --template NAME.  Your own: cfo templates copy NAME NEW (docs/TEMPLATES.md)" ;;
+    show) d=$(template_path "${2:?$TEMPLATES_USAGE}") || exit 1
+        say "$2: $(template_get "$d" TITLE)"; say "folder: $d"; say "tests:  $(template_get "$d" TEST)"; say "needs:  $(template_get "$d" NEEDS)"
+        say "asks (--set KEY=VALUE):"; { printf '%s\n' "$BRIEF_QUESTIONS"; template_get "$d" QUESTIONS; echo; } | awk -F '|' 'NF { printf "  %-9s %s%s\n", $1, $NF, (NF > 2 ? " [" $2 "]" : "") }'
+        say "files:"; ( cd "$d/files" 2>/dev/null && find . -type f ! -name .DS_Store | sed 's|^\./|  |' | sort )
+        say "first tasks:"; for f in "$d"/tasks/*.md; do [ ! -f "$f" ] || printf '  %-14s %s\n' "$(basename "$f" .md)" "$(sed -n '1s/^# [^:]*: *//p' "$f")"; done ;;
+    copy) d=$(template_path "${2:?$TEMPLATES_USAGE}") || exit 1; valid_id name "${3:?$TEMPLATES_USAGE}"
+        [ ! -e "$TEMPLATE_DIR/$3" ] || die "you already have a template '$3': $TEMPLATE_DIR/$3"
+        mkdir -p "$TEMPLATE_DIR" && cp -R "$d" "$TEMPLATE_DIR/$3" && say "copied to $TEMPLATE_DIR/$3: change what you like, then cfo init --template $3" ;;
+    *) die "$TEMPLATES_USAGE" ;;
+  esac
+}
+
+# ---- the developer's own remote (GitHub, GitLab…): can this machine read it and push to it? Nothing is pushed here.
+git_quiet() {   # git, never asking for a password
+  GIT_TERMINAL_PROMPT=0 GCM_INTERACTIVE=never GIT_SSH_COMMAND="${GIT_SSH_COMMAND:-$(git config core.sshCommand || echo ssh)} -o BatchMode=yes -o ConnectTimeout=10" git "$@" </dev/null
+}
+git_access() {   # say who signs the commits and whether origin takes them; 1 when there is something to fix
+  say "git: commits are by $(git config user.name || echo "nobody yet (git config user.name)") <$(git config user.email || echo "no email: git config user.email")>"
+  url=$(git remote get-url origin 2>/dev/null) || { say "git: no remote repository yet (cfo git --remote URL, or --github)"; return 0; }
+  url=$(printf '%s' "$url" | sed 's|//[^/@]*:[^/@]*@|//|'); b=$(git symbolic-ref -q --short HEAD || echo HEAD)
+  if out=$(git_quiet push --dry-run origin "HEAD:refs/heads/$b" 2>&1); then say "git: you can push to $url"; return 0; fi
+  case "$out" in
+    *'[rejected]'*) say "git: you can push to $url, but it has commits that are not here: git pull --rebase origin $b"; return 0 ;;
+    *'Host key verification failed'*) fix="this machine does not know that server yet: check its fingerprint once with ssh -T git@HOST" ;;
+    *'Permission denied (publickey'*) fix="it does not accept your SSH key: add ~/.ssh/*.pub to your account there, or for GitHub run gh auth login" ;;
+    *'could not read Username'*|*'Authentication failed'*|*'terminal prompts disabled'*) fix="you are not logged in: for GitHub run gh auth login, or use the ssh address (git@...)" ;;
+    *'not found'*|*'does not exist'*|*'does not appear to be a git repository'*) fix="that repository does not exist, or your account cannot see it: check the address and who you are logged in as" ;;
+    *'denied to'*|*'403'*|*'read-only'*|*'not allowed to push'*) fix="you can read it but not write: ask its owner for access, or check which account you are logged in as" ;;
+    *) fix=$(printf '%s\n' "$out" | grep -v '^$' | tail -1) ;;
+  esac
+  warn "git: cannot push to $url: $fix"; return 1
+}
+git_remote() {   # git_remote URL GITHUB NAME — set origin when there is none: URL, a new private GitHub repository, or what a person answers
+  url=$1; github=$2
+  if git remote get-url origin >/dev/null 2>&1; then [ -z "$url$github" ] || warn "origin is already $(git remote get-url origin): not changed"; return 0; fi
+  if [ -z "$url$github" ]; then
+    interactive || return 0
+    ask "Address of its repository on GitHub, GitLab… (empty: none yet)"; url=$ANS
+    [ -n "$url" ] || { command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1 && yesno "Create a private repository '$3' in your GitHub account?" n && github=1; } || return 0
+  fi
+  case "$url" in -*) die "invalid address '$url'" ;; esac
+  if [ -n "$url" ]; then git remote add origin "$url" || return 1
+  else command -v gh >/dev/null 2>&1 || { warn "--github needs GitHub's gh command (https://cli.github.com), then gh auth login"; return 1; }
+    gh repo create "$3" --private --source . --remote origin </dev/null || { warn "GitHub did not create '$3' (gh auth status)"; return 1; }; fi
+}
+cmd_git() {   # cfo git [--remote URL | --github] — the developer's access to the project's remote repository
+  url=""; github=""
+  while [ $# -gt 0 ]; do case "$1" in --remote) url=${2:?--remote URL}; shift 2 ;; --github) github=1; shift ;; *) die "usage: cfo git [--remote URL | --github]" ;; esac; done
+  ensure_git; cd "$(project_root)" || exit 1
+  git_remote "$url" "$github" "$(clean_name "$(basename "$(pwd)")")" || exit 1; git_access
+}
+
 LANES_OK=""; NO_TOOLS=0
 clean_name() { printf '%s' "$1" | LC_ALL=C tr -cs 'A-Za-z0-9._-' '-' | sed 's/^[-.]*//;s/-*$//'; }
-cmd_init() {   # cfo init [name] [--yes] [--test CMD] [--main BRANCH] [--lanes 'a b'] [--no-tools] — any folder: git, settings, servers
-  name=""; testcmd=""; main=""; lanes=""
+# cfo init [name] [--yes] [--template NAME] [--about TEXT] [--set KEY=VALUE]... [--remote URL | --github] [--test CMD] [--main BRANCH]
+#          [--lanes 'a b'] [--no-tools] — any folder: git, a starter when it is empty, settings, servers
+cmd_init() {
+  name=""; testcmd=""; main=""; lanes=""; template=""; remote=""; github=""
   while [ $# -gt 0 ]; do case "$1" in --yes|-y) YES=1; shift ;; --test) testcmd=${2:?--test CMD}; shift 2 ;;
     --main) main=${2:?--main BRANCH}; shift 2 ;; --lanes) lanes=${2:?--lanes LIST}; shift 2 ;;
+    --template) template=${2:?--template NAME}; shift 2 ;; --about) answer ABOUT "${2:?--about TEXT}"; shift 2 ;; --set) answer_arg "${2:?--set KEY=VALUE}"; shift 2 ;;
+    --remote) remote=${2:?--remote URL}; shift 2 ;; --github) github=1; shift ;;
     --no-tools) NO_TOOLS=1; shift ;; -*) die "unknown option $1" ;; *) name=$1; shift ;; esac; done
   for l in $lanes; do valid_id name "$l"; done
+  if [ -n "$template" ]; then template_path "$template" >/dev/null || exit 1
+    ( ! in_git || cd "$(git rev-parse --show-toplevel)"; template_new && [ ! -f .codefo/config ] ) || die "a template is for a new project, and this folder already has one: use cfo init without --template"; fi
   ensure_git
   if [ -z "$(server_names)" ] && interactive && [ "$WIZARD" = 0 ]; then
     yesno "CodeFO has no place to run agents yet. Set that up first?" y && { WIZARD=1; start_machine; }
@@ -591,8 +756,16 @@ cmd_init() {   # cfo init [name] [--yes] [--test CMD] [--main BRANCH] [--lanes '
   given=$name; name=$(clean_name "${name:-$(basename "$ROOT")}"); name=${name:-project}
   mkdir -p .codefo/tasks .codefo/setups; fresh=0
   if [ ! -f .codefo/config ]; then
-    fresh=1; main=${main:-$(detect_main)}; found=$(detect_test)
+    fresh=1; main=${main:-$(detect_main)}; needs=""; setup=""
     git check-ref-format --branch "$main" >/dev/null 2>&1 || die "invalid branch '$main'"
+    if [ -z "$template" ] && template_new; then
+      if interactive; then template_choose; else say "this folder is empty: to start from a template use --template NAME (cfo templates)"; fi; fi
+    if [ -n "$template" ]; then
+      template_apply "$template" "$name"; starter_commit "$main" "$template"
+      dir=$(template_path "$template"); testcmd=${testcmd:-$(template_get "$dir" TEST)}; needs=$(template_get "$dir" NEEDS); setup=$(template_get "$dir" SETUP)
+      [ -z "$needs" ] || needs_show "this machine" "$needs" :
+    fi
+    found=$(detect_test)
     if [ -z "$testcmd" ]; then
       interactive && say "Agents and the gate run the project's tests on every task.${found:+ The files here suggest one:}"
       ask "Test command (empty: none yet)" "$found"; testcmd=$ANS
@@ -601,6 +774,7 @@ cmd_init() {   # cfo init [name] [--yes] [--test CMD] [--main BRANCH] [--lanes '
     cp "$CFO_HOME/templates/project.config" .codefo/config
     set_conf .codefo/config NAME "$name"; set_conf .codefo/config LANES "$lanes"
     [ "$main" = main ] || set_conf .codefo/config MAIN "$main"
+    [ -z "$setup" ] || set_conf .codefo/config SETUP "$setup"
     if [ -n "$testcmd" ]; then set_conf .codefo/config TEST "$testcmd"; say "tests: $testcmd"
     elif interactive; then set_conf .codefo/config TEST "echo 'no tests yet'"
       warn "no tests yet: the gate only checks the branch and the protected paths. Set TEST in .codefo/config soon"
@@ -617,6 +791,7 @@ cmd_init() {   # cfo init [name] [--yes] [--test CMD] [--main BRANCH] [--lanes '
   if [ -n "$(tools_missing)" ]; then
     if yesno "Add Ponytail (less code) and Graphify (a map of the code) here? They save the captain's tokens" y; then ( cmd_tools ); else set_conf .codefo/config TOOLS ""; fi
   else ( map_fresh ); fi
+  if [ $fresh = 1 ] || [ -n "$remote$github" ]; then git_remote "$remote" "$github" "$name"; git_access; fi
   up=""
   if [ -n "$(server_names)" ]; then
     load_project; probe_servers $SERVERS
@@ -635,16 +810,22 @@ cmd_init() {   # cfo init [name] [--yes] [--test CMD] [--main BRANCH] [--lanes '
     for s in $up; do use_server "$s"
       rsh "set -e; mkdir -p $PDIR/work; [ -d $PDIR/origin.git ] || git init -q --bare $PDIR/origin.git; git -C $PDIR/origin.git symbolic-ref HEAD refs/heads/$MAIN" || die "cannot prepare $s"
       ensure_remote
+      [ $fresh = 0 ] || [ -z "$needs" ] || [ "$HOST" = local ] || needs_show "$s" "$needs" "$SETUP" remote
     done
     [ -n "$up" ] || { say "project files are ready, but no server answers: cfo doctor"; init_commit; return 1; }
     say "project '$NAME' ready on:$up"
   fi
   if init_commit && [ -n "$up" ]; then
     for s in $up; do use_server "$s"; ( sync_server >/dev/null ) && say "synced with $s" || warn "could not sync with $s: cfo sync"; done
-  elif [ -z "$up" ]; then say "next: cfo start   (choose where agents run), then cfo sync"
+  elif [ -z "$up" ]; then say "next: cfo start --local   (a crew on this machine; no GPU or server needed) or cfo start (servers too). Without a crew cfo plan still guides the captain"
   else say "next: commit .codefo/ and AGENTS.md, then 'cfo sync'"; fi
   n=$(git status --porcelain | wc -l | tr -d ' ')
   [ "$n" = 0 ] || say "note: $n uncommitted change(s) here. Agents only see what is committed on $(sed -n "s/^MAIN='*\([A-Za-z0-9._/-]*\).*/\1/p" .codefo/config | tail -1)"
+  [ $fresh = 1 ] && [ -n "$template" ] || return 0
+  say ""; say "Your project is ready to grow. Open it with your AI captain (Claude Code: /codefo) and say: read CLAUDE.md and start."
+  first=$(ls .codefo/tasks | sed -n '/^TEMPLATE\.md$/d;s/\.md$//p' | tr '\n' ' ')
+  [ -z "$first" ] || say "It will adapt the first tasks to docs/BRIEF.md and give them to the crew: $first(cfo plan)"
+  ! git remote get-url origin >/dev/null 2>&1 || say "Your remote has nothing from here until you run: git push -u origin $(git symbolic-ref -q --short HEAD)"
 }
 init_commit() {   # commit CodeFO's files, and only those, on MAIN; 1 when they are left for the user to commit
   [ "$YES" = 1 ] || interactive || return 1
@@ -681,6 +862,7 @@ new_lane() {   # new_lane NAME OPTIONS... — a lane on the current server, name
   ( cmd_lane add "$ln" "$@" --servers "$S_ALIAS" ) && LANES_OK="$LANES_OK $ln"
 }
 want() { if [ "$YES" = 1 ]; then inlist "$1" "$CREW"; else yesno "$2" "$3"; fi; }   # want AGENT QUESTION DEFAULT
+CREW_CLAUDE=sonnet   # the crew must cost less than the captain, who usually runs the largest model
 start_crew() {   # offer a lane for each agent CLI on the current server
   probe_one "$S_ALIAS"; have=$(agents_on); gpu=$(fact "$S_ALIAS" gpu); any=0
   say ""; say "On $S_ALIAS: agent CLIs: ${have:-none}; GPU: ${gpu:-none}"
@@ -692,7 +874,7 @@ start_crew() {   # offer a lane for each agent CLI on the current server
     want codex "  Codex, with your Codex account (sandboxed; the code goes to its provider)?" y && { new_lane codex --agent codex; any=1; }
   fi
   if inlist claude "$have" && ! has_lane claude; then
-    want claude "  Claude Code as crew, with your account (no sandbox; the code goes to its provider)?" n && { new_lane claude --agent claude; any=1; }
+    want claude "  Claude Code as crew, with your account and a smaller model, $CREW_CLAUDE (no sandbox; the code goes to its provider)?" n && { new_lane claude --agent claude --model $CREW_CLAUDE --takes medium; any=1; }
   fi
   if ! has_lane opencode; then
     [ $any = 1 ] && d=n || d=y
@@ -1148,6 +1330,7 @@ task_deps() {   # task_deps FILE — the ids after "Depends on:"
 deps_unmet() {   # deps_unmet DEP... — print the dependencies not merged into MAIN yet
   for d in "$@"; do
     valid_id task "$d"
+    git cat-file -e "$MAIN:.codefo/tasks/done/$d.md" 2>/dev/null && continue
     git rev-parse -q --verify "codefo/agent/$d" >/dev/null 2>&1 && git merge-base --is-ancestor "codefo/agent/$d" "$MAIN" 2>/dev/null && continue
     printf '%s ' "$d"
   done
@@ -1365,7 +1548,7 @@ cmd_stop() {   # cfo stop TASK — stop one agent (the model keeps running)
   rsh "f=$REMOTE_ROOT/running/${NAME}__$task; [ -f \$f ] || { echo 'task $task is not running on $S_ALIAS'; exit 0; }; p=\$(cut -d' ' -f2 \$f); pkill -P \$p 2>/dev/null; kill \$p 2>/dev/null; rm -f \$f; echo 'stopped $task on $S_ALIAS'"
 }
 
-cmd_gate() { load_project; sh -c "$GATE"; }
+cmd_gate() { SOLO=ok; load_project; sh -c "$GATE"; }
 
 lane_room() {   # lane_room LANE — loads the lane; its slots now in $cap and $free, from the last probe
   load_lane "$1"; busy=0; cap=0
@@ -1419,7 +1602,7 @@ cmd_rate() {   # cfo rate TASK good|fixed|bad [NOTE] — the captain's verdict a
 # cfo plan — what the captain needs to keep every resource busy: the crew's free slots and record, the farm's CPUs,
 # and each task file that has not run yet, with the lanes that fit its size and what it waits for.
 cmd_plan() {
-  load_project; probe_servers $(printf '%s\n' $SERVERS $FARM_SERVERS | sort -u)
+  SOLO=ok; load_project; [ -n "$(printf %s "$SERVERS" | tr -d ' ')" ] || { plan_solo; return; }; probe_servers $(printf '%s\n' $SERVERS $FARM_SERVERS | sort -u)
   say "lanes (cfo crew TASK ranks them for a task)"; freeall=0
   for l in $LANES; do
     lane_room "$l"; freeall=$((freeall + free))
@@ -1444,6 +1627,29 @@ cmd_plan() {
   if [ $nready -gt 0 ]; then say "next: cfo queue$ready"; fi
   if [ $freeall -gt $nready ]; then say "idle: $((freeall - nready)) slot(s) with nothing to run: write that many independent specs"; fi
   return 0
+}
+
+plan_solo() {   # cfo plan with nobody to run agents: the order of the tasks, and how to get a crew on this machine
+  say "crew: none yet, so the captain does the tasks. This machine is enough to have one, without a GPU or a server:"
+  HOST=local; have=$(agents_on)
+  say "  cfo start --yes --local --crew opencode   a free model, no account; the code goes to its provider"
+  ! inlist claude "$have" || say "  cfo start --yes --local --crew claude     Claude Code with a smaller model than the captain's; your account"
+  ! inlist codex "$have" || say "  cfo start --yes --local --crew codex      Codex, with your account, in its sandbox"
+  say "  a model of your own (Ollama, LM Studio): nothing leaves this machine; docs/SERVERS.md"
+  say "tasks to do"; n=0; next=""
+  for f in .codefo/tasks/*.md; do t=$(basename "$f" .md); [ -f "$f" ] && [ "$t" != TEMPLATE ] || continue
+    n=$((n + 1)); unmet=$(deps_unmet $(task_deps "$f")); [ -n "$unmet$next" ] || next=$t
+    printf '  %-20s %-7s %s\n' "$t" "$(task_size "$f")" "${unmet:+waits for $unmet}"; done
+  [ $n -gt 0 ] || say "  (none)"
+  [ -z "$next" ] || say "next: do $next as its spec says, run the tests, cfo done $next, commit"
+}
+cmd_done() {   # cfo done TASK... — the captain did it without the crew: its spec moves to .codefo/tasks/done/, and what waits for it can go on
+  [ $# -gt 0 ] || die "usage: cfo done TASK..."; SOLO=ok; load_project
+  for t in "$@"; do valid_id task "$t"; [ -f ".codefo/tasks/$t.md" ] || die "no task file .codefo/tasks/$t.md"; done
+  mkdir -p .codefo/tasks/done
+  for t in "$@"; do mv ".codefo/tasks/$t.md" ".codefo/tasks/done/$t.md" || exit 1
+    git add -A -- .codefo/tasks/done; ! git ls-files --error-unmatch -- ".codefo/tasks/$t.md" >/dev/null 2>&1 || git rm -q --cached -- ".codefo/tasks/$t.md"; done
+  say "done: $*. Commit it on $MAIN together with the code"
 }
 
 # ---- farm: the servers' CPUs. Runs in a fresh checkout of MAIN (or --ref), never in an agent's clone.
@@ -1562,12 +1768,14 @@ First:    start [--yes] [--local] [--server user@host] [--crew LIST] [--no-tools
 Machine:  setup user@host [key] | doctor | install-skill | agent install opencode [--on ALIAS]
 Servers:  servers | server add ALIAS user@host|local [--gpus N] [--slots N] [--root DIR] [--port P] [--roles R] [--managed yes|no]
           server rm ALIAS | server install|up|down|status|bench|tunnel [port]|untunnel [--on ALIAS]
+New:      init --template NAME [--about TEXT] [--set KEY=VALUE]... [--remote URL | --github]   in an empty folder: starter, documents, first tasks
+          templates [show NAME | copy NAME NEW]   what a project can start from | git [--remote URL | --github]   can you push to its remote?
 Project:  init [name] [--yes] [--test CMD] [--main BRANCH] [--lanes L] [--no-tools] | tools | sync | gate | use [SETUP] | setups new NAME [--servers 'a b'] [--lanes L] [--farm 'a b']
 Code:     map def|callers|callees|outline|importers|tests|chain|explain|path|query ...   look code up instead of reading files
 Plan:     plan   free slots, each lane's record, the tasks ready to run
 Crew:     crew [TASK]   who is best for a task and why | rate TASK good|fixed|bad [NOTE]   your verdict, which the ranking learns from
 Agent:    run TASK [file] [--lane L] [--on A] | queue TASK... [--after 'A B'] [--poll S] | status [TASK] | wait TASK... [--any] [--poll S]
-          log TASK | fetch TASK | merge TASK | stop TASK
+          log TASK | fetch TASK | merge TASK | stop TASK | done TASK   you did it without the crew
 Lanes:    lanes | lane add NAME [--agent kilo|codex|claude|opencode] [--model M] [--oss ollama|lmstudio] [--slots N] [--takes SIZE] [--api|--local]
           [--servers 'a b'] [--cmd CMD] | lane agent NAME kilo|opencode | lane rm NAME
           secret NAME [--on ALIAS]
@@ -1584,6 +1792,7 @@ case "${1:-help}" in
   start) shift; cmd_start "$@" ;;
   agent) shift; cmd_agent "$@" ;;
   plan) cmd_plan ;;
+  done) shift; cmd_done "$@" ;;
   crew) shift; cmd_crew "$@" ;;
   rate) shift; cmd_rate "$@" ;;
   setup) shift; cmd_setup "$@" ;;
@@ -1591,6 +1800,8 @@ case "${1:-help}" in
   servers) shift; cmd_servers "$@" ;;
   server) shift; cmd_server "$@" ;;
   init) shift; cmd_init "$@" ;;
+  templates) shift; cmd_templates "$@" ;;
+  git) shift; cmd_git "$@" ;;
   tools) cmd_tools ;;
   map) shift; cmd_map "$@" ;;
   sync) cmd_sync ;;

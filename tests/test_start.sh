@@ -27,7 +27,7 @@ done
 check "a no leaves the folder as it was" '! printf "n\n" | CFO_INTERACTIVE=yes "$CFO" init >/dev/null 2>&1 && [ ! -e .git ] && [ ! -e .codefo ]'
 check "an end of input cancels" '! CFO_INTERACTIVE=yes "$CFO" init </dev/null >/dev/null 2>&1 && [ ! -e .git ]'
 out=$("$CFO" init --yes 2>&1); rc=$?
-check "init --yes works with no server yet" '[ $rc -eq 0 ] && printf "%s" "$out" | grep -q "next: cfo start"'
+check "init --yes works with no server yet" '[ $rc -eq 0 ] && printf "%s" "$out" | grep -q "next: cfo start --local"'
 check "it makes the first commit on main, then CodeFO's own" '[ "$(git log --format=%s main | tr "\n" ,)" = "Add CodeFO,First commit," ]'
 tracked=$(git ls-files)
 check "the code is in" 'printf "%s\n" "$tracked" | grep -qx app.py && printf "%s\n" "$tracked" | grep -qx .codefo/config'

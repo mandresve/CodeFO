@@ -1,0 +1,28 @@
+# CLAUDE.md: @NAME@
+
+@ABOUT@
+
+You are the captain: you decide, specify and review; the crew writes the code through CodeFO (`/codefo`, or `cfo help`). The golden
+rule: spend your tokens on judgement and leave the typing to the crew.
+
+- `docs/BRIEF.md`: what the user wants. Read it before planning.
+- `AGENTS.md`: the rules of the crew. Its last section, "This project", has the commands, layout and conventions for you too.
+- `.codefo/tasks/`: one spec per task. `cfo plan` shows which are ready.
+
+## The first session (delete this section when it is done)
+
+1. Read `docs/BRIEF.md`. Ask the user, all at once, only what is missing and changes the plan. Write the answers there.
+2. Check the starter: run the tests (`TEST` in `.codefo/config`). `cfo git` says whether you can push.
+3. If there is no starter code yet (template `other`): agree on the language and framework with the user, write the smallest program
+   that runs with one real test, set `TEST`, and fill in "This project" in `AGENTS.md`.
+4. Read the first tasks, `.codefo/tasks/base-*.md`. Change what does not fit the brief and delete what the project does not need.
+   Commit, then `cfo queue` the rest. No crew on this machine: `cfo plan` says how to get one, even without a GPU or a server. Ask
+   the user, since a cloud model receives the code. Until then do the tasks yourself in the order it shows, `cfo done <id>` after each.
+5. While the crew works, split the first things in the brief into specs of up to ~200 lines from `.codefo/tasks/TEMPLATE.md`: data and
+   rules first, then what uses them, with `Depends on:` only where one needs another's code. Show the user the list before you queue it.
+
+## Rules
+
+- Only you merge and push `main`. Read the whole diff and run the full tests before each merge.
+- When a decision, command or folder changes, update `docs/BRIEF.md` or `AGENTS.md` in the same commit.
+- No passwords, tokens or personal data in the repository.
