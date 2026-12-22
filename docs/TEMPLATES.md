@@ -12,13 +12,13 @@ cfo init --yes --template api --about 'Orders of a bakery' --set ITEM=order --se
 
 | To build | Templates |
 |---|---|
-| Programs | `cli` (Python), `rust`, `cpp`, `c` |
-| Screens | `web` (React), `site` (plain HTML), `csharp` (desktop, Avalonia), `game` (C++ and raylib, serious games too) |
+| Programs | `cli` (Python), `rust`, `cpp` |
+| Screens | `web` (React), `csharp` (desktop, Avalonia) |
 | Services | `api` (FastAPI) |
-| Hardware | `firmware` (Arduino and STM32, PlatformIO), `hmi` (desktop panel by serial), `webhmi` (the same in the browser), `control` (PID, fuzzy, adaptive) |
-| Science and AI | `ai`, `data`, `research`, `signals` (biomedical, biomechanical), `openbci` |
+| Data | `data` (pandas, notebooks) |
+| Anything else | `other`: the documents and the way of working, without starter code |
 
-`firmware`, `hmi` and `webhmi` speak the same protocol, so a board and its panel work together from the first day.
+On the way, already specified in CodeFO's `.codefo/tasks/`: `c`, `site`, `firmware`, `hmi`, `webhmi`, `control`, `ai`, `research`, `signals`, `openbci` and `game`.
 
 `cfo templates` lists them, `cfo templates show NAME` says what one asks and contains. `other` is for everything else: the documents
 without code, and the captain chooses the language with you.
@@ -49,7 +49,7 @@ Templates with screens bring `docs/DESIGN.md`, decided once by you and the capta
 `frontend-design` plugin (`TOOLS` in `.codefo/config`).
 
 A skill is only worth its tokens when it knows what the model does not. So a template names few (`SKILLS`), read by us and fixed to a commit: `signals` and
-`openbci` bring `neurokit2`, by K-Dense (MIT). It asks the agent to cite its authors' paper in your documents: the project's rules leave that decision to you.
+`openbci` will bring `neurokit2`, by K-Dense (MIT). It asks the agent to cite its authors' paper in your documents: the project's rules leave that decision to you.
 Add others with `cfo skill add OWNER/REPO FOLDER`, after reading them: they are instructions that your agent will follow. Some with a clear licence, not included:
 
 | Skill | For |
