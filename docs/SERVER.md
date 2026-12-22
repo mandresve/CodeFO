@@ -20,6 +20,8 @@ Rocky's own gcc 8 is too old for C++17 projects and for llama.cpp. Projects put 
 in their `SETUP`.
 
 ## 3. The model
+`cfo model setup` does this whole part, and part 4, on a server with an NVIDIA GPU of 24 GB ([MANUAL.md](MANUAL.md), 2.0). By hand:
+
 1. Install the NVIDIA driver and the CUDA toolkit, then check that `nvidia-smi` works.
 2. Download a GGUF coding model into `~/models`. The reference is Qwen3.8-27B `UD-Q4_K_XL`, about 17 GB.
    - With 24 GB of VRAM, a model of 27–32B at Q4 with a 128k context and a q8_0 KV cache fits in about 21.5 GB.

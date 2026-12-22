@@ -9,7 +9,7 @@
   <img src="https://img.shields.io/badge/macOS%20%C2%B7%20Linux-supported-2ea043?style=flat-square" alt="macOS and Linux">
   <img src="https://img.shields.io/badge/local%20LLM-llama.cpp%20%C2%B7%20Ollama%20%C2%B7%20LM%20Studio-b06bff?style=flat-square" alt="Local LLM">
   <img src="https://img.shields.io/badge/crew-Kilo%20%C2%B7%20Codex%20%C2%B7%20Claude%20Code-f0a020?style=flat-square" alt="Crew agents">
-  <img src="https://img.shields.io/badge/tests-380%20passing-2ea043?style=flat-square" alt="Tests">
+  <img src="https://img.shields.io/badge/tests-400%2B%20passing-2ea043?style=flat-square" alt="Tests">
   <img src="https://img.shields.io/badge/version-0.10.0-555?style=flat-square" alt="Version">
 </p>
 
@@ -215,6 +215,7 @@ done, what is ready to run and what would sit idle.
 | | `cfo gate --use make\|cmake\|npm\|cargo\|pytest` | A ready-made gate for that stack (`cfo init` finds it by itself) |
 | **Reuse** | `cfo find [--lang L] <words>` · `cfo find --get <owner/repo>` | What already exists on GitHub, with its licence, a line each; a copy to read, outside the project |
 | | `cfo skill add <owner/repo> <folder>` | One skill made by others, fixed to a commit, with its licence |
+| **Model** | `cfo model [setup\|wait\|test]` | The server's own model: what fits its GPU; llama.cpp built for speed, the model and OpenCode, set up in the background and proved. `cfo init` suggests it |
 | | `cfo tools` | Install what saves the captain's tokens and is missing here: Ponytail and Graphify (`cfo init` already does; `--no-tools` leaves them out) |
 | | `cfo map outline <file>` · `def\|callers\|tests <name>` · `query "…"` | Look code up in a map instead of reading files; always up to date |
 | | `cfo sync` · `cfo gate` | Push `main` to the server · run the gate locally |
@@ -277,6 +278,7 @@ The reference setup is what CodeFO is polished on first. Every part of it can be
 | `tests/test_start.sh` | First contact: folders without git or in disorder, the guided setup, OpenCode, sizes, plan, lanes out of quota, the crew ranking, effort (90 checks) |
 | `tests/test_tools.sh` | Ponytail and Graphify: new and older projects, the map in git and in merges, off, no network (31 checks) |
 | `tests/test_multi.sh` | Several fake servers: setups, scheduling, queue, distributed farm, per-GPU instances, unmanaged models (56 checks) |
+| `tests/test_model.sh` | `cfo model`: when it is suggested, the setup, the proof, and what goes wrong |
 | `tests/test_tidy.sh` | `cfo tidy` and the DNA: what goes, and what never does |
 | `tests/test_gates.sh` | The ready-made gates and the ledger report |
 | `tests/test_templates.sh` | New projects: every template with its own tests, languages, the remote, `cfo find`, skills |

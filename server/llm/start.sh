@@ -23,6 +23,7 @@ done
 [ -n "$wait_ports" ] || exit 0
 printf "loading"; i=0; while [ $i -lt 150 ]; do
   left=""; for kp in $wait_ports; do health "${kp#*:}" || left="$left $kp"; done
+  dead=""; for kp in $left; do kill -0 "$(cat "logs/llm-${kp%%:*}.pid")" 2>/dev/null || dead=1; done; [ -z "$dead" ] || break   # it ended: do not wait for it
   [ -z "$left" ] && { echo " ready:$(for kp in $wait_ports; do printf ' :%s' "${kp#*:}"; done)"; exit 0; }
   printf .; sleep 2; i=$((i + 1)); done
 for kp in $left; do echo " instance ${kp%%:*} failed, see $(pwd)/logs/llm-${kp%%:*}.log"; done; exit 1

@@ -72,6 +72,8 @@ check "and the DNA, the README and what is in use are not in it" '! grep -qE "^\
 echo "DNA='^docs/old-plan'" >> .codefo/config; rm .codefo/tasks/tidy-docs.md
 check "DNA in the settings protects more" '"$CFO" tidy | grep "documents that" | grep -qv "old-plan"'
 mkdir "$T/older"; cd "$T/older" || exit 1; echo 'test:' > Makefile; "$CFO" init --yes --lanes w >/dev/null 2>&1; sed -i.bak '/^PROTECTED/s/docs.*md|//' .codefo/config; rm .codefo/config.bak
+check "an older project is told that it has no DNA" '"$CFO" plan 2>/dev/null | grep -q "DNA: this project has none"'
+check "and a new text waits for a yes" '"$CFO" dna >/dev/null && "$CFO" plan 2>/dev/null | grep -q "waits for the user" && rm docs/DNA.md'
 check "an older project gets its DNA when it asks" '"$CFO" dna | grep -q "fill it in" && "$CFO" dna accept >/dev/null && . ./.codefo/config && echo docs/DNA.md | grep -qE "$PROTECTED" && echo AGENTS.md | grep -qE "$PROTECTED"'
 
 echo "cfo tidy tests: $pass passed, $fail failed"

@@ -26,7 +26,8 @@ change to CodeFO, serves this one.
    them run `cfo start` in a terminal. No git or no `.codefo/`: propose `cfo init --yes` and say what it does (a
    repository, a .gitignore, a first commit, CodeFO's files); run it once they agree. An empty folder: start from a template, with the user's answers and language
    (`skills/codefo/SKILL.md`, step 2; docs/TEMPLATES.md). Never ask for or store a password (the user runs `ssh-copy-id` once). With several servers,
-   `cfo servers` shows them all and `cfo use` the project's active setup (docs/SERVERS.md).
+   `cfo servers` shows them all and `cfo use` the project's active setup (docs/SERVERS.md). When `cfo init` prepares a server's model, run `cfo model wait` as a background job
+   before the first task for it; later sessions need nothing.
 2. **Choose** the next tasks, plural: split the work so that independent parts fill every free slot ("Use every
    resource" below). Delegate bounded, mechanical work; keep the rest (table).
 3. **Specify** it in `.codefo/tasks/<id>.md` from the template (docs/TASKS.md). Commit it. ~10–20 minutes of
@@ -129,10 +130,10 @@ free slots, each lane's record, the farm's CPUs, the specs that are ready and th
 
 `cfo help` lists them. The ones you use every task: `plan`, `crew`, `rate`, `run`, `queue`, `wait` (background), `status`, `fetch`, `merge`,
 `map`, `farm`, `servers`, `ledger` (history with durations; `ledger report` adds it up: use it to size tasks and to tell the user what delegation costs). For a new project: `templates`, `init --template`,
-`git`, `find`, `skill`. A task you did yourself: `done`. To care for a project: `tidy`, `dna`.
+`git`, `find`, `skill`. A task you did yourself: `done`. To care for a project: `tidy`, `dna`; for a server's model: `model`.
 
 ## Working on CodeFO itself
 
 POSIX sh only (macOS and Linux), English everywhere. Every change keeps `sh tests/test_cfo.sh`, `test_start.sh`, `test_multi.sh`, `test_tools.sh`, `test_gates.sh`,
-`test_tidy.sh` and `test_templates.sh` green (at most two at once: they time out on a busy machine); add a check
+`test_model.sh`, `test_tidy.sh` and `test_templates.sh` green (at most two at once: they time out on a busy machine); add a check
 there for new behaviour. Docs move with the code. Keep the CLI one file.

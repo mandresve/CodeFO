@@ -164,6 +164,7 @@ if command -v nvidia-smi >/dev/null 2>&1; then nvidia-smi --query-gpu=name,memor
 elif command -v rocm-smi >/dev/null 2>&1; then rocm-smi --showproductname 2>/dev/null | sed -n 's/.*Card [Ss]eries:[[:space:]]*/gpu /p'; fi
 k=0; up=0; while [ \$k -lt $S_INSTANCES ]; do curl -sf -m 3 "http://127.0.0.1:\$(($LLM_PORT + k))$LLM_HEALTH" >/dev/null 2>&1 && up=\$((up + 1)); k=\$((k + 1)); done
 echo "model \$up"
+[ \$up -gt 0 ] || [ ! -f $REMOTE_ROOT/llm/logs/setup.state ] || $REMOTE_ROOT/llm/setup.sh state | sed '/^ready/d;s/^/setup /'
 for f in $REMOTE_ROOT/running/*; do [ -f "\$f" ] || continue; set -- \$(cat "\$f")
   if kill -0 "\$2" 2>/dev/null; then echo "run \$1 \${3:-0} \$(basename "\$f")"; else rm -f "\$f"; fi; done
 EOF
@@ -397,17 +398,21 @@ cmd_server() {   # cfo server add|rm|install|up|down|status|tunnel [port]|untunn
     server_one "$sub" $args
   done
 }
+server_files() {   # the scripts that run a model, on the current server (this machine too)
+  rsh "mkdir -p $REMOTE_ROOT/llm/logs $REMOTE_ROOT/projects"
+  for f in start.sh stop.sh restart.sh status.sh build-llama.sh bench.py setup.sh reference.conf; do
+    rcp "$CFO_HOME/server/llm/$f" "$REMOTE_ROOT/llm/$f" || return 1; done
+  rcp "$CFO_HOME/server/llm/llm.conf.example" "$REMOTE_ROOT/llm/llm.conf.example" || return 1
+  rcp "$CFO_HOME/server/kilo/kilo.jsonc.example" "$REMOTE_ROOT/kilo.jsonc.example" || return 1
+  rcp "$CFO_HOME/server/setup/rocky8.sh" "$REMOTE_ROOT/setup-rocky8.sh" || return 1
+  rsh "chmod +x $REMOTE_ROOT/llm/*.sh $REMOTE_ROOT/llm/bench.py $REMOTE_ROOT/setup-rocky8.sh"
+}
 server_one() {
   case "$1" in
     install)
       [ "$HOST" = local ] && { say "$S_ALIAS: local, nothing to install"; return 0; }
-      rsh "mkdir -p $REMOTE_ROOT/llm/logs $REMOTE_ROOT/projects"
-      for f in start.sh stop.sh restart.sh status.sh build-llama.sh bench.py; do
-        rcp "$CFO_HOME/server/llm/$f" "$REMOTE_ROOT/llm/$f" || die "copy of $f failed"; done
-      rcp "$CFO_HOME/server/llm/llm.conf.example" "$REMOTE_ROOT/llm/llm.conf.example" || die "copy failed"
-      rcp "$CFO_HOME/server/kilo/kilo.jsonc.example" "$REMOTE_ROOT/kilo.jsonc.example" || die "copy failed"
-      rcp "$CFO_HOME/server/setup/rocky8.sh" "$REMOTE_ROOT/setup-rocky8.sh" || die "copy failed"
-      rsh "chmod +x $REMOTE_ROOT/llm/*.sh $REMOTE_ROOT/llm/bench.py $REMOTE_ROOT/setup-rocky8.sh; [ -f $REMOTE_ROOT/llm/llm.conf ] || { cp $REMOTE_ROOT/llm/llm.conf.example $REMOTE_ROOT/llm/llm.conf; echo 'new llm.conf: set MODEL (and GPUS) in ~/$REMOTE_ROOT/llm/llm.conf'; }"
+      server_files || die "could not copy the scripts to $HOST"
+      rsh "[ -f $REMOTE_ROOT/llm/llm.conf ] || cp $REMOTE_ROOT/llm/llm.conf.example $REMOTE_ROOT/llm/llm.conf"
       say "installed the model scripts in ~/$REMOTE_ROOT/llm on $HOST (docs/SERVER.md for the first setup)" ;;
     up) rsh "$REMOTE_ROOT/llm/start.sh" ;;
     bench) rsh "python3 $REMOTE_ROOT/llm/bench.py $LLM_PORT" ;;
@@ -440,6 +445,7 @@ cmd_doctor() {
     k=0; while [ $k -lt "$S_INSTANCES" ]; do p=$((LLM_PORT + k))
       rsh "curl -sf http://127.0.0.1:$p$LLM_HEALTH >/dev/null" && say "model: answering on :$p" || say "model: not answering on :$p (cfo server up --on $s, or start your model server)"
       k=$((k + 1)); done
+    probe_one "$s"; [ "$LLM_MANAGED" != yes ] || [ -z "$(fact "$s" gpu)" ] || ( cmd_model --on "$s" ) | sed "s/^$s: /its model: /"
   done
   if git rev-parse --show-toplevel >/dev/null 2>&1; then
     if [ -f "$(git rev-parse --show-toplevel)/.codefo/config" ]; then say "project: $(sed -n "s/^NAME='*\([A-Za-z0-9._-]*\).*/\1/p" "$(git rev-parse --show-toplevel)/.codefo/config")"; ( project_tools; tools_show; git_access ); else say "project: not initialised (cfo init)"; fi
@@ -884,7 +890,13 @@ dna_seal() { dna_sum > .codefo/dna.sum; }
 dna_state() {   # none, new (nobody accepted it yet), kept, or changed
   if [ ! -f "$DNA_FILE" ]; then [ -f .codefo/dna.sum ] && echo changed || echo none; elif [ ! -f .codefo/dna.sum ]; then echo new; elif [ "$(dna_sum)" = "$(cat .codefo/dna.sum)" ]; then echo kept; else echo changed; fi
 }
-dna_warn() { [ "$(dna_state)" != changed ] || say "DNA: $DNA_FILE is not the text the user accepted. With their yes: cfo dna accept. Without it: git checkout $DNA_FILE"; }
+dna_warn() {
+  case "$(dna_state)" in
+    none) say "DNA: this project has none yet (what it is, whatever else changes): cfo dna" ;;
+    new) say "DNA: $DNA_FILE waits for the user's yes: cfo dna accept" ;;
+    changed) say "DNA: $DNA_FILE is not the text the user accepted. With their yes: cfo dna accept. Without it: git checkout $DNA_FILE" ;;
+  esac
+}
 cmd_dna() {   # cfo dna — show it, or start one; cfo dna accept — the user agreed to it as it is now
   SOLO=ok; load_project
   case "${1:-}" in
@@ -987,7 +999,7 @@ tidy_hint() {   # one line in cfo plan, from what can be seen here at once
 LANES_OK=""; NO_TOOLS=0
 clean_name() { printf '%s' "$1" | LC_ALL=C tr -cs 'A-Za-z0-9._-' '-' | sed 's/^[-.]*//;s/-*$//'; }
 # cfo init [name] [--yes] [--template NAME] [--about TEXT] [--set KEY=VALUE]... [--remote URL | --github] [--test CMD] [--main BRANCH]
-#          [--lang LANGUAGE] [--code-lang LANGUAGE] [--public] [--lanes 'a b'] [--no-tools] — any folder: git, a starter when it is empty, settings, servers
+#          [--lang LANGUAGE] [--code-lang LANGUAGE] [--public] [--lanes 'a b'] [--no-tools] [--no-model] — any folder: git, a starter when it is empty, settings, servers
 cmd_init() {
   name=""; testcmd=""; main=""; lanes=""; template=""; remote=""; github=""
   while [ $# -gt 0 ]; do case "$1" in --yes|-y) YES=1; shift ;; --test) testcmd=${2:?--test CMD}; shift 2 ;;
@@ -995,7 +1007,7 @@ cmd_init() {
     --template) template=${2:?--template NAME}; shift 2 ;; --about) answer ABOUT "${2:?--about TEXT}"; shift 2 ;; --set) answer_arg "${2:?--set KEY=VALUE}"; shift 2 ;;
     --remote) remote=${2:?--remote URL}; shift 2 ;; --github) github=private; shift ;; --public) github=public; shift ;;
     --lang) DOC_LANG=${2:?--lang LANGUAGE}; lang_name "$DOC_LANG" >/dev/null || exit 1; shift 2 ;; --code-lang) CODE_LANG=${2:?--code-lang LANGUAGE}; lang_name "$CODE_LANG" >/dev/null || exit 1; shift 2 ;;
-    --no-tools) NO_TOOLS=1; shift ;; -*) die "unknown option $1" ;; *) name=$1; shift ;; esac; done
+    --no-tools) NO_TOOLS=1; shift ;; --no-model) NO_MODEL=1; shift ;; -*) die "unknown option $1" ;; *) name=$1; shift ;; esac; done
   for l in $lanes; do valid_id name "$l"; done
   if [ -n "$template" ]; then template_path "$template" >/dev/null || exit 1
     ( ! in_git || cd "$(git rev-parse --show-toplevel)"; template_new && [ ! -f .codefo/config ] ) || die "a template is for a new project, and this folder already has one: use cfo init without --template"; fi
@@ -1022,6 +1034,8 @@ cmd_init() {
       interactive && say "Agents and the gate run the project's tests on every task.${found:+ The files here suggest one:}"
       ask "Test command (empty: none yet)" "$found"; testcmd=$ANS
     fi
+    if [ "$WIZARD" = 0 ] && [ "$NO_MODEL" = 0 ]; then srv=$(server_names); probe_servers $srv   # the crew must be there before the first task
+      for s in $srv; do use_server "$s"; [ "$(fact "$s" state)" != up ] || model_offer; done; fi
     if [ -z "$lanes" ]; then choose_lanes; lanes=$(cat "$CONF_DIR/lanes.pick"); rm -f "$CONF_DIR/lanes.pick"; fi
     cp "$CFO_HOME/templates/project.config" .codefo/config
     set_conf .codefo/config NAME "$name"; set_conf .codefo/config LANES "$lanes"; set_conf .codefo/config DOC_LANG "$DOC_LANG"; set_conf .codefo/config CODE_LANG "$CODE_LANG"
@@ -1095,6 +1109,60 @@ init_commit() {   # commit CodeFO's files, and only those, on MAIN; 1 when they 
   say "committed $* on $b"
 }
 
+# ---- the server's own model: CodeFO suggests the one of its reference server (server/llm/reference.conf) to a server like it, sets it up
+# there in the background and proves that it works. That is for the first time: afterwards cfo only looks whether it answers.
+MODEL_NAME=$(sed -n 's/^REF_NAME="\(.*\)"$/\1/p' "$CFO_HOME/server/llm/reference.conf"); MODEL_ALIAS=$(sed -n 's/^REF_ALIAS="\(.*\)"$/\1/p' "$CFO_HOME/server/llm/reference.conf")
+NO_MODEL=0
+model_check() { cat "$CFO_HOME/server/llm/reference.conf" "$CFO_HOME/server/llm/setup.sh" | rsh_in "sh -s check" 2>/dev/null; }   # "fits GPU NAME" or "no REASON"; it installs nothing
+model_state() { rsh "[ ! -x $REMOTE_ROOT/llm/setup.sh ] || $REMOTE_ROOT/llm/setup.sh state" 2>/dev/null; }
+model_lane() {   # a lane for the current server's model, driven by OpenCode, unless a local lane covers this server
+  for l in $(lane_names); do [ ! -f "$LANE_DIR/$l.conf" ] || ! ( load_lane "$l"; [ "$L_KIND" = local ] && { [ -z "$L_SERVERS" ] || inlist "$S_ALIAS" "$L_SERVERS"; } ) || return 0; done
+  new_lane local --agent opencode --local --model "llama/$MODEL_ALIAS" --takes medium
+}
+model_setup() {   # start the setup on the current server
+  server_files && rcp "$CFO_HOME/server/setup/opencode.sh" "$REMOTE_ROOT/opencode.sh" && rsh "$REMOTE_ROOT/llm/setup.sh start $LLM_PORT" || { warn "the setup of the model did not start on $S_ALIAS"; return 1; }
+  model_lane; say "$S_ALIAS prepares its model by itself, and tasks for it wait until it is proved. To follow it: cfo model wait"
+}
+model_offer() {   # on the current server, when it could have a model and has none; also proves, once, one that was there already
+  [ "$NO_MODEL" = 0 ] && [ "$LLM_MANAGED" = yes ] && [ -n "$(fact "$S_ALIAS" gpu)" ] || return 0
+  if [ "$(fact "$S_ALIAS" model)" -gt 0 ]; then
+    [ "$S_INSTANCES" = 1 ] && ! rsh "test -f $REMOTE_ROOT/llm/ready" && ! grep -q '^run ' "$SERVER_DIR/$S_ALIAS.facts" || return 0
+    server_files >/dev/null; say "testing the model that $S_ALIAS has (once): $(rsh "$REMOTE_ROOT/llm/setup.sh test $LLM_PORT")"; model_lane; return 0; fi
+  if [ -n "$(fact "$S_ALIAS" setup)" ]; then say "the model of $S_ALIAS: $(fact "$S_ALIAS" setup) (cfo model wait)"; return 0; fi
+  c=$(model_check)
+  case "$c" in
+    fits*) say "$S_ALIAS has a ${c#fits [0-9]* }, like CodeFO's reference server, where $MODEL_NAME does its work well: private, free, ~150 tokens/s"
+      [ "$YES" = 1 ] || interactive || { say "  to have it there too: cfo model setup --on $S_ALIAS"; return 0; }
+      yesno "Set it up there now? llama.cpp built for speed, the model (17.7 GB), OpenCode, and a test of everything; no root" y && model_setup ;;
+    no*) say "$S_ALIAS: CodeFO cannot set up a model there by itself: ${c#no }. Others: docs/MANUAL.md, 2.3" ;; esac; true
+}
+cmd_model() {   # cfo model [setup|wait|test] [--on ALIAS] [--yes]
+  sub=show; on=""
+  while [ $# -gt 0 ]; do case "$1" in setup|wait|test) sub=$1; shift ;; --on) on=${2:?--on ALIAS}; valid_id name "$on"; shift 2 ;; --yes|-y) YES=1; shift ;; *) die "usage: cfo model [setup|wait|test] [--on ALIAS] [--yes]" ;; esac; done
+  bad=0; seen=0; set -- ${on:-$(servers_here)}; [ $# -gt 0 ] || die "no servers: cfo start"
+  probe_servers "$@"
+  for s in "$@"; do use_server "$s"
+    [ "$(fact "$s" state)" = up ] || { warn "$s does not answer"; [ -z "$on" ] || bad=1; continue; }
+    [ "$LLM_MANAGED" = yes ] && [ -n "$(fact "$s" gpu)" ] || { [ -z "$on" ] || say "$s: $([ "$LLM_MANAGED" = yes ] && echo "no NVIDIA GPU was found" || echo "its model server is yours (LLM_MANAGED=no)")"; continue; }
+    seen=1; st=$(model_state)
+    case "$sub" in
+      show) if [ "$(fact "$s" model)" -gt 0 ]; then r=$(rsh "cat $REMOTE_ROOT/llm/ready" 2>/dev/null); say "$s: answering${r:+: $r}"
+          rsh "[ ! -f $REMOTE_ROOT/llm/llm.conf ] || grep -q '^SPEC=\"..*\"' $REMOTE_ROOT/llm/llm.conf" || say "  it can be up to 3 times faster: SPEC in llm.conf (docs/SERVER.md, 3.5)"
+        elif [ -n "$st" ]; then say "$s: $st"; else say "$s: $(model_check | sed 's/^fits [0-9]* \(.*\)/its \1 fits '"$MODEL_NAME"': cfo model setup --on '"$s"'/;s/^no /no model, and CodeFO cannot set it up: /')"; fi ;;
+      setup) if [ "$(fact "$s" model)" -gt 0 ]; then say "$s already has a model that answers: cfo model test --on $s"; continue; fi
+          case "$(rsh "[ ! -f $REMOTE_ROOT/llm/llm.conf ] || echo has")$st" in ?*) model_setup || bad=1; continue ;; esac
+          c=$(model_check); case "$c" in fits*) model_setup || bad=1 ;; *) warn "$s: ${c#no }"; bad=1 ;; esac ;;
+      test) server_files >/dev/null; r=$(rsh "$REMOTE_ROOT/llm/setup.sh test $LLM_PORT") || bad=1; say "$s: $r" ;;
+      wait) last=""; lost=0; while :; do
+            st=$(model_state) || { lost=$((lost + 1)); [ $lost -lt 20 ] || { warn "$s stopped answering"; bad=1; break; }; sleep "${CFO_TICK:-15}"; continue; }; lost=0
+            [ "$st" = "$last" ] || say "$s: ${st:-nothing is being set up}"; last=$st
+            case "$st" in ready*|'') break ;; FAILED*) bad=1; say "  the whole log: ssh $HOST tail -50 $REMOTE_ROOT/llm/logs/setup.log. Then: cfo model setup --on $s"; break ;; esac
+            sleep "${CFO_TICK:-15}"; done ;;
+    esac; done
+  [ $seen = 1 ] || [ -n "$on" ] || say "no server here has an NVIDIA GPU: a crew without one is cfo start --local"
+  return $bad
+}
+
 # ---- guided setup: cfo start. Safe to run again: it shows what is there and only adds.
 agents_on() {   # the agent CLIs on the current server, as lanes will find them
   rsh "PATH=$(agent_path); for a in kilo codex claude opencode; do command -v \$a >/dev/null 2>&1 && printf '%s ' \$a; done; true" 2>/dev/null | sed 's/ $//'
@@ -1109,9 +1177,9 @@ install_opencode() {
   rsh "mkdir -p $REMOTE_ROOT" && rcp "$CFO_HOME/server/setup/opencode.sh" "$REMOTE_ROOT/opencode.sh" &&
     rsh "CFO_NPM_REGISTRY='${CFO_NPM_REGISTRY:-}' sh $REMOTE_ROOT/opencode.sh \"\$HOME/$REMOTE_ROOT/opencode\""
 }
-has_lane() {   # has_lane AGENT — a lane with this agent already covers the current server
+has_lane() {   # has_lane AGENT [KIND] — a lane with this agent already covers the current server
   for f in "$LANE_DIR"/*.conf; do [ -f "$f" ] || continue
-    ( load_lane "$(basename "$f" .conf)"; [ "$L_AGENT" = "$1" ] && { [ -z "$L_SERVERS" ] || inlist "$S_ALIAS" "$L_SERVERS"; } ) && return 0; done
+    ( load_lane "$(basename "$f" .conf)"; [ "$L_AGENT" = "$1" ] && [ "$L_KIND" = "${2:-$L_KIND}" ] && { [ -z "$L_SERVERS" ] || inlist "$S_ALIAS" "$L_SERVERS"; } ) && return 0; done
   return 1
 }
 new_lane() {   # new_lane NAME OPTIONS... — a lane on the current server, named NAME, or NAME-<server> when taken
@@ -1124,7 +1192,8 @@ start_crew() {   # offer a lane for each agent CLI on the current server
   probe_one "$S_ALIAS"; have=$(agents_on); gpu=$(fact "$S_ALIAS" gpu); any=0
   say ""; say "On $S_ALIAS: agent CLIs: ${have:-none}; GPU: ${gpu:-none}"
   for a in kilo codex claude opencode; do has_lane $a && { any=1; say "  $a already has a lane here"; }; done
-  if inlist kilo "$have" && [ -n "$gpu" ] && ! has_lane kilo; then
+  model_offer; ! has_lane opencode local || any=1
+  if inlist kilo "$have" && [ -n "$gpu" ] && ! has_lane kilo && ! has_lane opencode local; then
     want kilo "  Kilo with this server's own model (private: the code stays on it)?" y && { new_lane local --agent kilo --local --takes medium; any=1; }
   fi
   if inlist codex "$have" && ! has_lane codex; then
@@ -1133,7 +1202,7 @@ start_crew() {   # offer a lane for each agent CLI on the current server
   if inlist claude "$have" && ! has_lane claude; then
     want claude "  Claude Code as crew, with your account and a smaller model, $CREW_CLAUDE (no sandbox; the code goes to its provider)?" n && { new_lane claude --agent claude --model $CREW_CLAUDE --takes medium; any=1; }
   fi
-  if ! has_lane opencode; then
+  if ! has_lane opencode api; then
     [ $any = 1 ] && d=n || d=y
     if want opencode "  OpenCode with a free DeepSeek model (no account; a daily limit; no sandbox; the code goes to its provider)?" $d; then
       if inlist opencode "$have" && rsh "PATH=$(agent_path); opencode --version" 2>/dev/null | grep -Eq '(^|[^0-9.])v?([2-9]|[1-9][0-9])\.[0-9]'; then ok=1
@@ -1170,7 +1239,7 @@ start_remote() {   # start_remote USER@HOST — register a server, let the key i
   rsh "command -v git >/dev/null && command -v curl >/dev/null" || warn "install git and curl on $a: agents need them"
   probe_one "$a"
   if [ -n "$(fact "$a" gpu)" ]; then server_one install
-    [ "$(fact "$a" model)" -gt 0 ] || say "it has a GPU: to run your own model there, follow docs/MANUAL.md, part 2 (you can do it later)"; fi
+  fi
   return 0
 }
 start_machine() {   # this machine, the places where agents run, the crew, the captain
@@ -1221,8 +1290,8 @@ cmd_start() {   # cfo start [--yes] [--local] [--server user@host] [--crew 'open
   while [ $# -gt 0 ]; do case "$1" in --yes|-y) YES=1; shift ;;
     --local) [ -n "$START_WHERE" ] && START_WHERE=both || START_WHERE=local; shift ;;
     --server) START_HOST=${2:?--server user@host}; [ -n "$START_WHERE" ] && START_WHERE=both || START_WHERE=remote; shift 2 ;;
-    --crew) CREW=${2:?--crew LIST}; shift 2 ;; --no-tools) NO_TOOLS=1; shift ;;
-    *) die "usage: cfo start [--yes] [--local] [--server user@host] [--crew 'kilo codex claude opencode'] [--no-tools]" ;; esac; done
+    --crew) CREW=${2:?--crew LIST}; shift 2 ;; --no-tools) NO_TOOLS=1; shift ;; --no-model) NO_MODEL=1; shift ;;
+    *) die "usage: cfo start [--yes] [--local] [--server user@host] [--crew 'kilo codex claude opencode'] [--no-tools] [--no-model]" ;; esac; done
   for a in $CREW; do case "$a" in kilo|codex|claude|opencode) ;; *) die "unknown agent '$a' (kilo, codex, claude, opencode)" ;; esac; done
   [ "$YES" = 1 ] || interactive || die "cfo start asks questions: run it in a terminal, or use --yes with --local, --server and --crew"
   WIZARD=1
@@ -1354,6 +1423,7 @@ lane_fits() {   # lane_fits — may the loaded lane run on the current server? p
   if [ "$L_KIND" = local ]; then has_role agent || return 1
     # A model CodeFO does not start (Ollama, LM Studio, your own server) takes tasks only while it answers.
     [ "$LLM_MANAGED" = yes ] || [ "$(fact "$S_ALIAS" model)" -gt 0 ] 2>/dev/null || return 1
+    [ -z "$(fact "$S_ALIAS" setup)" ] || return 1   # cfo model setup is not done
     local_cap
   else { [ -z "$S_ROLES" ] || has_role agent; } || return 1; echo "$L_SLOTS"; fi
 }
@@ -1653,7 +1723,7 @@ cmd_status() {   # cfo status [TASK]
   for s in $SERVERS; do
     use_server "$s"; say "== $s ($HOST): $(fact "$s" state)"
     [ "$(fact "$s" state)" = up ] || continue
-    say "model: $(fact "$s" model)/$S_INSTANCES instance(s) answering; cpus $(fact "$s" cpus), load $(fact "$s" load)"
+    say "model: $(fact "$s" model)/$S_INSTANCES instance(s) answering; cpus $(fact "$s" cpus), load $(fact "$s" load)"; [ -z "$(fact "$s" setup)" ] || say "model: $(fact "$s" setup) (cfo model wait)"
     sed -n 's/^run \([^ ]*\) \([^ ]*\) \(.*\)/running: \3 (lane \1, slot \2)/p' "$SERVER_DIR/$s.facts"
   done
   cmd_lanes
@@ -1875,6 +1945,7 @@ cmd_plan() {
     printf '  %-14s %s free of %s   up to %-6s  %s\n' "$l" "$free" "$cap" "$L_TAKES" "${rec:-no record yet}; $(reviews_of "$l")$(lane_limited "$l" && echo '; out of quota: resting')"
   done
   say "farm"; for s in $FARM_SERVERS; do [ "$(fact "$s" state)" = up ] && use_server "$s" && has_role farm && printf '  %-14s %s cpus, load %s\n' "$s" "$(fact "$s" cpus)" "$(fact "$s" load)"; done
+  for s in $SERVERS; do [ -z "$(fact "$s" setup)" ] || say "model of $s: $(fact "$s" setup) (cfo model wait)"; done
   m=$(tools_missing); [ -z "$m" ] || say "tools: ${m}missing here: cfo tools"
   dna_warn; tidy_hint
   say "tasks not run yet"; ready=""; nready=0; n=0
@@ -2075,14 +2146,15 @@ usage() {
   cat <<EOF
 cfo $CFO_VERSION — CodeFO: delegate coding and testing to the local models and CPUs of your servers
 
-First:    start [--yes] [--local] [--server user@host] [--crew LIST] [--no-tools]   guided setup: servers, crew, project
+First:    start [--yes] [--local] [--server user@host] [--crew LIST] [--no-tools] [--no-model]   guided setup: servers, crew, project
 Machine:  setup user@host [key] | doctor | install-skill | agent install opencode [--on ALIAS]
+Model:    model [setup|wait|test] [--on ALIAS]   the server's own model: what fits it, set it up at full speed, prove it
 Servers:  servers | server add ALIAS user@host|local [--gpus N] [--slots N] [--root DIR] [--port P] [--roles R] [--managed yes|no]
           server rm ALIAS | server install|up|down|status|bench|tunnel [port]|untunnel [--on ALIAS]
 New:      init --template NAME [--about TEXT] [--set KEY=VALUE]... [--lang LANGUAGE] [--remote URL | --github | --public]
           in an empty folder: starter, documents, first tasks. --github is private
           templates [show NAME | copy NAME NEW]   what a project can start from | git [--remote URL | --github]   can you push to its remote?
-Project:  init [name] [--yes] [--test CMD] [--main BRANCH] [--lanes L] [--no-tools] | tools | sync | gate [--use make|cmake|npm|cargo|pytest] | use [SETUP] | setups new NAME [--servers 'a b'] [--lanes L] [--farm 'a b']
+Project:  init [name] [--yes] [--test CMD] [--main BRANCH] [--lanes L] [--no-tools] [--no-model] | tools | sync | gate [--use make|cmake|npm|cargo|pytest] | use [SETUP] | setups new NAME [--servers 'a b'] [--lanes L] [--farm 'a b']
 Reuse:    find [--lang L] [-n N] WORDS... | find --get OWNER/REPO | skill [add OWNER/REPO FOLDER]   what already exists on GitHub, with its licence, in a line each
 Code:     map def|callers|callees|outline|importers|tests|chain|explain|path|query ...   look code up instead of reading files
 Plan:     plan   free slots, each lane's record, the tasks ready to run
@@ -2108,6 +2180,7 @@ case "${1:-help}" in
   plan) cmd_plan ;;
   done) shift; cmd_done "$@" ;;
   dna) shift; cmd_dna "$@" ;;
+  model) shift; cmd_model "$@" ;;
   tidy) shift; cmd_tidy "$@" ;;
   crew) shift; cmd_crew "$@" ;;
   rate) shift; cmd_rate "$@" ;;

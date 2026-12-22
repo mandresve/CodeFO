@@ -37,6 +37,7 @@ coordinator's guide: the loop, what to delegate, and the rules. Read `docs/TASKS
 - **Only this machine?** Everything works: `cfo start --local` gives it a crew without a GPU or a server. With no crew at all, `cfo plan` gives the order, and `cfo done <id>` marks each task you did.
 - **Screens:** follow the project's `interface` skill (direction once in `docs/DESIGN.md`, one screen by hand, the rest by the crew, one look at the end).
 - **Before writing something general:** `cfo find WORDS` (what exists on GitHub, with its licence, a line each). `cfo skill add OWNER/REPO FOLDER` adds one skill of others, fixed to a commit; read it first, and only when it knows something you do not.
+- **The server's model:** `cfo init` suggests one when the GPU is like the reference server's. `--yes` sets it up (17.7 GB, about half an hour), so tell the user first, or use `--no-model`. Then `cfo model wait` in the background; write specs meanwhile.
 - **The DNA:** `docs/DNA.md` says what the project is and settles doubts. Never change it without the user's yes; then `cfo dna accept`.
 - **Tidy up** when `cfo plan` says so, or when the user asks: `cfo tidy` shows what it would do, `cfo tidy --yes` does it. Old documents become one task for the crew (`tidy-docs`): read it before you run it, and review its diff for anything true that was lost.
 - **How it is going:** `cfo ledger report` (each model week by week, and lines of code received for each line of spec).

@@ -63,6 +63,18 @@ There's no GPU? See [7.4](#74-no-gpu-cpu-only-or-a-single-machine). A smaller GP
 
 The steps assume Rocky Linux 8. For other distributions, see [7.1](#71-another-linux-distribution).
 
+### 2.0 Let CodeFO do it
+With Linux, an NVIDIA GPU of 24 GB and its driver, CUDA, cmake and a compiler (2.1 and 2.2), CodeFO sets up the rest. The first `cfo init` (or `cfo start`) sees the GPU, suggests the
+model of CodeFO's reference server and, with your yes, prepares it in the background; `--yes` counts as a yes and `--no-model` as a no. By hand: `cfo model setup`.
+
+1. It builds the official llama.cpp for your GPU, at the exact version that was measured (`server/llm/reference.conf`), with speculative decoding: 135–153 tokens/s on an RTX 4090, 49.6 without it.
+2. It downloads Qwen3.8-27B `UD-Q4_K_XL` (17.7 GB) and checks its SHA-256. If it stops, `cfo model setup` goes on from there.
+3. It installs OpenCode, which drives the model, and makes the lane `local`.
+4. It proves everything: a right answer, the use of tools, the speed, and a file made by OpenCode with the model.
+
+`cfo model wait` follows it. No task goes to the model until it is proved; after that CodeFO only looks whether it answers, and starts it again if the server was restarted. What you already have (a llama-server that can do
+the same, the model's file, your `llm.conf`) is used and not replaced. It needs no root and touches nothing outside `~/codefo` and `~/models`. On another GPU, `cfo model` says why it does not fit: go on with 2.1.
+
 ### 2.1 Toolchain
 Copy the setup script over (or get it with `cfo server install`, step 3.3) and read it before you run it:
 ```sh
@@ -104,8 +116,9 @@ curl -s http://127.0.0.1:8080/v1/models      # lists your ALIAS
 The model listens on the server's localhost only, so nothing on the network can reach it without your SSH key.
 
 ### 2.5 The agent CLI
-- The reference is the **Kilo CLI**. Install it by its official instructions; CodeFO expects `~/.kilo/bin/kilo`.
-- Copy `~/codefo/kilo.jsonc.example` to `~/.config/kilo/kilo.jsonc`, then set:
+- The default is **OpenCode**: `cfo agent install opencode --on ALIAS`, then `cfo lane add local --agent opencode --local --model llama/<ALIAS of llm.conf> --servers ALIAS`. It needs no settings on the server.
+- **Kilo CLI** works too. Install it by its official instructions; CodeFO expects `~/.kilo/bin/kilo`.
+- For Kilo, copy `~/codefo/kilo.jsonc.example` to `~/.config/kilo/kilo.jsonc`, then set:
   - the model name: `ALIAS`;
   - the context limit: equal to `CTX`;
   - the output limit: at least 32k.
@@ -342,7 +355,7 @@ What a project leaves behind costs space, and tokens each time somebody reads it
 It never touches work that is not merged, changes that are not committed, `.env`, data, or a folder with a repository inside.
 
 **The DNA.** `docs/DNA.md` says what the project is: what it does, for whom, its principles, what it never does and the decisions that hold. The crew cannot change it, `cfo tidy` leaves it as it is, and `cfo plan`
-warns when it is not the text you accepted (`cfo dna accept`). An older project gets one with `cfo dna`. To protect more files from `cfo tidy`, add a regex to `.codefo/config`: `DNA='^docs/method'`.
+warns when it is not the text you accepted (`cfo dna accept`). A project without one is told so by `cfo plan`, and gets it with `cfo dna`. To protect more files from `cfo tidy`, add a regex to `.codefo/config`: `DNA='^docs/method'`.
 
 ### 7.7 Another captain
 `CLAUDE.md` is written for any AI agent. Codex and other agents can follow it as it is: point them at it. A human
