@@ -1,0 +1,8 @@
+- Python 3.9 or newer (`Optional[str]`, never `str | None`), NumPy, SciPy and scikit-learn. A new dependency needs the captain's yes.
+- Run: `.venv/bin/python -m app`. Tests: `sh check.sh`; one file: `sh check.sh tests/test_recording.py`.
+- `app/<module>.py`: one step, pure functions, with its `tests/test_<module>.py`. A signal travels as a `Recording`, never apart from its rate, units and channels. Names carry the unit: `cutoff_hz`, `window_s`.
+- Each algorithm is tested first on a synthetic signal with a known answer. Each random choice takes a seed. A lost sample (NaN) is never filled in silence.
+- Filters as `sos`. One that sees the future (`sosfiltfilt`) is only for analysis; what will run live uses a causal one, and its delay is measured.
+- Split by subject, never by window. Thresholds, scaling and choice of features are learned only from the training subjects. Results go by subject, with their interval, and are never written by hand.
+- No data of a person in git, tests, tasks, reports or logs.
+- Skills by others (`.claude/skills/*/SOURCE`) help with the method. Only the user decides on a citation, an author or a text of theirs in a document.

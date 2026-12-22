@@ -1,0 +1,6 @@
+- Python 3.9 or newer (`Optional[str]`, never `str | None`), NumPy, SciPy and Matplotlib. A new dependency needs the captain's yes.
+- Run: `.venv/bin/python -m app`. Tests: `sh check.sh`; one file: `sh check.sh tests/test_loop.py`.
+- A controller is a class in its own file with `reset()` and `step(target, measured, dt_s)`, `float` in and out. Copy `proportional`. It uses only arithmetic, `if` and its own few variables (no NumPy, lists that grow, files nor clock), so it can be copied to C for a board.
+- Its output is always inside its limits, and what it accumulates stops there. A measurement that is not finite gives the lowest output and changes nothing inside.
+- Try each one with noise, with delay, and with a plant 30 % away from the one it was designed for. Tests compare with a formula or a sequence by hand, never with what the code printed.
+- Names carry the unit (`dt_s`). Each random choice takes a seed. Results go to `out/`, never in git, and are never written by hand.

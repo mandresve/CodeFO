@@ -1,0 +1,6 @@
+- Python 3.9 or newer (`Optional[str]`, never `str | None`), Qt with PySide6. A new dependency needs the captain's yes.
+- Run: `.venv/bin/python -m app`. Tests: `sh check.sh`; one file: `sh check.sh tests/test_simulated.py`.
+- Only `app/window.py` and `app/__main__.py` import Qt; only `app/link.py` imports `serial`. The rest are rules without a screen, each with its `tests/test_<module>.py`.
+- A board, real or simulated, has `read_lines()`, `write_line(line)` and `close()`. The window never waits for it: a timer asks for what has come.
+- Lines follow `docs/PROTOCOL.md`. Values stay in thousandths, as `int`, until they are drawn.
+- Tests never open a real port, wait nor sleep: the clock and the port are given to the code.

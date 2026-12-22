@@ -1,0 +1,7 @@
+- Python 3.9 or newer (`Optional[str]`, never `str | None`), NumPy and scikit-learn. A new dependency, PyTorch too, needs the captain's yes.
+- Run: `.venv/bin/python -m app`. Tests: `sh check.sh`; one file: `sh check.sh tests/test_data.py`. They take seconds, on small data made in the test; long training goes to `cfo farm`.
+- `app/<module>.py`: one step, pure functions that take a `Dataset` or arrays and never change them. `tests/test_<module>.py`. Only `app/train.py` and `app/__main__.py` touch files.
+- Each random choice takes a seed. The same configuration gives the same numbers.
+- Nothing is learned from test rows, scaling and choice of columns included: use a `Pipeline`. Rows of one group are never in both parts.
+- A result without its baseline, configuration, seed and interval is not a result. Never write a number that a command did not print.
+- Real data never goes into git, tests, tasks or reports.

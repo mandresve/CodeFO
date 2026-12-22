@@ -54,6 +54,8 @@ new idioma; LANG=es_CO.UTF-8 "$CFO" init --yes >/dev/null 2>&1
 check "without --lang it is the one of the machine" 'grep -q "^DOC_LANG=.Spanish.$" .codefo/config && grep -q "^CODE_LANG=.English.$" .codefo/config'
 new raro; check "a language must have a name" '! "$CFO" init --yes --lang "x;y" >/dev/null 2>&1 && [ ! -e .git ]'
 
+mkdir "$T/two-a" "$T/two-b"; (cd "$T/two-a" && "$CFO" init --yes --template cli >/dev/null 2>&1) & (cd "$T/two-b" && "$CFO" init --yes --template cpp >/dev/null 2>&1) & wait
+check "two at the same time do not mix" '[ -f "$T/two-a/app/cli.py" ] && [ -f "$T/two-b/CMakeLists.txt" ] && [ -f "$T/two-b/check.sh" ] && [ -z "$(git -C "$T/two-a" status --porcelain)$(git -C "$T/two-b" status --porcelain)" ] && ! ls "$CODEFO_CONFIG_DIR" | grep -q "^starter"'
 # ---- what is refused, before anything changes ----
 new bad
 check "an unknown template" '! "$CFO" init --yes --template nope >/dev/null 2>&1 && [ ! -e .git ]'

@@ -1,0 +1,42 @@
+/* Colours, spaces and widths live here and nowhere else. Text on background: at least 4.5 of contrast, in light and in dark. */
+:root {
+  color-scheme: light dark;
+  --background: #ffffff;
+  --surface: #f3f5f7;
+  --text: #1b1f24;
+  --muted: #57606a;
+  --accent: #0b5cad;
+  --space: 1rem;
+  --width: 64rem;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #12161b;
+    --surface: #1c2229;
+    --text: #e6e8eb;
+    --muted: #a3adb8;
+    --accent: #7db7ff;
+  }
+}
+*, *::before, *::after { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--background);
+  color: var(--text);
+  font: 1.0625rem/1.6 system-ui, sans-serif;
+}
+header, main, footer { max-width: var(--width); margin: 0 auto; padding: var(--space); }
+nav { display: flex; flex-wrap: wrap; gap: var(--space); }
+nav a { padding: 0.5rem 0; }
+nav a[aria-current="page"] { color: var(--text); font-weight: 600; text-decoration: none; }
+a { color: var(--accent); }
+h1 { font-size: clamp(1.75rem, 5vw, 2.75rem); line-height: 1.15; text-wrap: balance; }
+p { max-width: 42rem; }
+img { max-width: 100%; height: auto; }
+footer { color: var(--muted); }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+.skip { position: absolute; left: -100vw; }
+.skip:focus { left: var(--space); top: var(--space); padding: 0.5rem; background: var(--background); }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+}

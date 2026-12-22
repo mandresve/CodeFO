@@ -626,7 +626,7 @@ choose_lanes() {   # the lanes this project accepts. A lane that sends code to a
       yesno "Lane '$l' ($L_AGENT, ${L_MODEL:-its default model}) sends this project's code to its provider. Accept it here?" $d && picked="$picked $l"
     fi
   done
-  picked=${picked# }; printf '%s' "${picked:-local}" > "$CONF_DIR/lanes.pick"
+  picked=${picked# }; printf '%s' "${picked:-local}" > "$CONF_DIR/lanes.pick.$$"
 }
 # ---- templates: what a new project starts from. A template is a folder: template.conf, files/, agents.md, tasks/
 # (docs/TEMPLATES.md). The user's own, in ~/.config/codefo/templates, win over the ones that come with CodeFO.
@@ -696,7 +696,7 @@ put() {   # put FROM TO — a file of the template into the project; a file that
   if [ -e "$2" ]; then say "  kept your $2"; return 0; fi
   mkdir -p "$(dirname "$2")" && cp "$1" "$2" || die "cannot write $2"
   if LC_ALL=C grep -qI '@[A-Z][A-Z0-9_]*@' "$1"; then fill "$1" > "$2" || die "cannot write $2"; fi
-  printf '%s\n' "$2" >> "$CONF_DIR/starter.files"
+  printf '%s\n' "$2" >> "$CONF_DIR/starter.$$"
 }
 # ---- the language of a project. What people read is in the one the user speaks; code, comments and commits are in English unless told.
 lang_name() {   # lang_name CODE|NAME — its name in English; any other name is taken as it is
@@ -726,13 +726,13 @@ badges() {   # badges NEEDS BADGES — an image for each, "python3 3.9, node 20"
 }
 html() { printf '%s' "$1" | sed 's/&/\&amp;/g;s/</\&lt;/g;s/>/\&gt;/g'; }
 readme() {   # readme DIR — put the header and the footer on the template's README, unless it brings its own (it does not start with "# @NAME@")
-  [ -f "$1/files/README.md" ] && grep -qxF README.md "$CONF_DIR/starter.files" && [ "$(head -1 "$1/files/README.md")" = '# @NAME@' ] || return 0
+  [ -f "$1/files/README.md" ] && grep -qxF README.md "$CONF_DIR/starter.$$" && [ "$(head -1 "$1/files/README.md")" = '# @NAME@' ] || return 0
   a=$(git config user.name); a=${a:+Made by <b>$(html "$a")</b> · }
   about=$(html "$CFOV_ABOUT"); b=$(badges "$(template_get "$1" NEEDS)" "$(template_get "$1" BADGES)")
   ( CFOV_BADGES=$b CFOV_ABOUT=$about fill "$CFO_HOME/templates/readme/head.md"
-    awk 'NR == 1 || (!body && ($0 == "" || $0 == "@ABOUT@")) { next } { body = 1; print }' "$1/files/README.md" > "$CONF_DIR/body.md"; fill "$CONF_DIR/body.md"
+    awk 'NR == 1 || (!body && ($0 == "" || $0 == "@ABOUT@")) { next } { body = 1; print }' "$1/files/README.md" > "$CONF_DIR/body.$$"; fill "$CONF_DIR/body.$$"
     CFOV_AUTHOR=$a fill "$CFO_HOME/templates/readme/foot.md"; ) > README.md
-  rm -f "$CONF_DIR/body.md"
+  rm -f "$CONF_DIR/body.$$"
 }
 template_apply() {   # template_apply NAME PROJECT — the starter files, the documents and the first tasks
   dir=$(template_path "$1") || exit 1
@@ -742,9 +742,9 @@ template_apply() {   # template_apply NAME PROJECT — the starter files, the do
   list=$(printf '%s\n' "$CFOV_FEATURES" | tr ';' '\n' | sed 's/^ *//;s/ *$//;/^$/d;s/^/- [ ] /')
   answer FEATURES "${list:-(not said yet)}"
   for k in ABOUT USERS LIMITS; do answered $k || answer $k "(not said yet)"; done
-  : > "$CONF_DIR/starter.files"
+  : > "$CONF_DIR/starter.$$"
   template_dirs "$dir" | while read -r d; do [ ! -d "$d/files" ] || ( cd "$d/files" && find . -type f ! -name .DS_Store | sed 's|^\./||' | sort ) | while read -r f; do
-    grep -qxF -- "$f" "$CONF_DIR/starter.files" || put "$d/files/$f" "$f"; done; done
+    grep -qxF -- "$f" "$CONF_DIR/starter.$$" || put "$d/files/$f" "$f"; done; done
   readme "$dir"
   put "$CFO_HOME/templates/DNA.md" docs/DNA.md; dna_seal
   put "$CFO_HOME/templates/BRIEF.md" docs/BRIEF.md
@@ -754,8 +754,8 @@ template_apply() {   # template_apply NAME PROJECT — the starter files, the do
   for f in "$dir"/tasks/*.md; do [ ! -f "$f" ] || [ -e ".codefo/tasks/$(basename "$f")" ] || fill "$f" > ".codefo/tasks/$(basename "$f")"; done
   [ "$DOC_LANG" = "$CODE_LANG" ] || [ -e .codefo/tasks/base-language.md ] || fill "$CFO_HOME/templates/language.md" > .codefo/tasks/base-language.md
   template_get "$dir" IGNORE | tr ' ' '\n' | while read -r l || [ -n "$l" ]; do [ -z "$l" ] || grep -qxF -- "$l" .gitignore 2>/dev/null || printf '%s\n' "$l" >> .gitignore; done
-  [ ! -f .gitignore ] || echo .gitignore >> "$CONF_DIR/starter.files"
-  say "started from the '$1' template: $(grep -vcx .gitignore "$CONF_DIR/starter.files" | tr -d ' ') files, docs/DNA.md and docs/BRIEF.md with your answers"
+  [ ! -f .gitignore ] || echo .gitignore >> "$CONF_DIR/starter.$$"
+  say "started from the '$1' template: $(grep -vcx .gitignore "$CONF_DIR/starter.$$" | tr -d ' ') files, docs/DNA.md and docs/BRIEF.md with your answers"
 }
 install_hint() {   # install_hint PROGRAM MANAGER — how to get it there
   case "$1/$2" in
@@ -779,8 +779,9 @@ may_commit() {   # may_commit BRANCH — somebody agreed to it, and the branch i
   { [ "$YES" = 1 ] || interactive; } && [ "$(git symbolic-ref -q --short HEAD)" = "$1" ]
 }
 starter_commit() {   # starter_commit BRANCH NAME — the template's files, and only those
-  may_commit "$1" || { say "commit the starter files on $1"; return 0; }
-  while read -r f <&3; do git add -- "$f"; done 3< "$CONF_DIR/starter.files"
+  may_commit "$1" || { rm -f "$CONF_DIR/starter.$$"; say "commit the starter files on $1"; return 0; }
+  while read -r f <&3; do git add -- "$f"; done 3< "$CONF_DIR/starter.$$"
+  rm -f "$CONF_DIR/starter.$$"
   git diff --cached --quiet || commit_as -q -m "Start from the $2 template" || warn "could not commit the starter files"
 }
 TEMPLATES_USAGE='usage: cfo templates [show NAME | copy NAME NEW]'
@@ -915,10 +916,10 @@ cmd_dna() {   # cfo dna — show it, or start one; cfo dna accept — the user a
 TIDY_DAYS=14
 size_of() { awk -v k="$1" 'BEGIN { if (k > 1048576) printf "%.1f GB", k / 1048576; else if (k > 1024) printf "%d MB", k / 1024; else printf "%d KB", k }'; }
 tasks_merged() {   # the ids whose branch was merged into MAIN by a merge commit (a branch without commits of its own does not count)
-  git rev-list --first-parent "$MAIN" > "$CONF_DIR/tidy.main"
+  git rev-list --first-parent "$MAIN" > "$CONF_DIR/tidy.main.$$"
   git for-each-ref --format='%(refname:strip=4) %(objectname)' refs/remotes/codefo/agent | while read -r t tip; do
-    valid_id task "$t"; git merge-base --is-ancestor "$tip" "$MAIN" 2>/dev/null && ! grep -qx "$tip" "$CONF_DIR/tidy.main" && echo "$t"; done
-  rm -f "$CONF_DIR/tidy.main"
+    valid_id task "$t"; git merge-base --is-ancestor "$tip" "$MAIN" 2>/dev/null && ! grep -qx "$tip" "$CONF_DIR/tidy.main.$$" && echo "$t"; done
+  rm -f "$CONF_DIR/tidy.main.$$"
 }
 tidy_specs() {   # the finished specs: merged by the crew, or in done/. Those with changes that are not committed stay
   { for t in $(tasks_merged); do echo ".codefo/tasks/$t.md"; done; ls .codefo/tasks/done/*.md 2>/dev/null; } | sort -u | while read -r f; do
@@ -1036,7 +1037,7 @@ cmd_init() {
     fi
     if [ "$WIZARD" = 0 ] && [ "$NO_MODEL" = 0 ]; then srv=$(server_names); probe_servers $srv   # the crew must be there before the first task
       for s in $srv; do use_server "$s"; [ "$(fact "$s" state)" != up ] || model_offer; done; fi
-    if [ -z "$lanes" ]; then choose_lanes; lanes=$(cat "$CONF_DIR/lanes.pick"); rm -f "$CONF_DIR/lanes.pick"; fi
+    if [ -z "$lanes" ]; then choose_lanes; lanes=$(cat "$CONF_DIR/lanes.pick.$$"); rm -f "$CONF_DIR/lanes.pick.$$"; fi
     cp "$CFO_HOME/templates/project.config" .codefo/config
     set_conf .codefo/config NAME "$name"; set_conf .codefo/config LANES "$lanes"; set_conf .codefo/config DOC_LANG "$DOC_LANG"; set_conf .codefo/config CODE_LANG "$CODE_LANG"
     [ "$main" = main ] || set_conf .codefo/config MAIN "$main"

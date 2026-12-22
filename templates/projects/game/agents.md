@@ -1,0 +1,6 @@
+- C++17, CMake 3.16 or newer, raylib only in `src/main.cpp`. A new dependency needs the captain's yes.
+- Play: `sh play.sh`. Tests: `sh check.sh`; one test: `sh check.sh -R test_world`. The tests need no window and no network.
+- `src/core/` has the rules and is pure: no raylib, clock, files nor global state; whole numbers instead of `float`; random numbers from a seed in the world. The same inputs always give the same world. `src/main.cpp` reads keys and draws, and has no rules.
+- The numbers of the design (speeds, sizes, times) are `constexpr` with a name, together at the top of their file. Time in the rules is in steps, 60 each second.
+- A new file in `src/core/` or `tests/` needs no change in CMake. Copy `world` for a new module. Warnings are errors.
+- Never say that something looks or feels good: say in the report what to look at.

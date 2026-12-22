@@ -1,0 +1,7 @@
+- Python 3.9 or newer (`Optional[str]`, never `str | None`), BrainFlow, NumPy, SciPy and scikit-learn. A new dependency needs the captain's yes.
+- Run: `.venv/bin/python -m app`. Tests: `sh check.sh`; one file: `sh check.sh tests/test_session.py`. They use the synthetic board, for a second at most, and never a real one.
+- Only `app/session.py` and `app/boards.py` import BrainFlow. Rates and rows come from `describe(name)`: never write one by hand nor from memory. Its signals are in microvolts.
+- `app/<module>.py`: one step, pure functions, with its test. A signal travels as a `Recording`, with its rate, units and channels. Names carry the unit: `cutoff_hz`.
+- A jump in the package number is lost data: it is marked (NaN), never hidden nor filled. Raw data is saved before any filter. Marks go through `mark`.
+- Filters as `sos`; live processing uses causal ones only. Split by subject, never by window; everything is learned from the training subjects only.
+- No data of a person in git, tests, tasks, reports or logs. Only the user decides on a citation or an author that a skill by others suggests.

@@ -1,0 +1,5 @@
+- Plain HTML, CSS and JavaScript, without a build. No frameworks, and no fonts, scripts or images from other servers.
+- See it: `python3 -m http.server -d public`. Tests: `python3 -m unittest discover -s tests -q`; one test: `python3 -m unittest tests.test_site.SiteTest.test_every_page_has_one_h1`.
+- `public/`: a page for each file, `css/style.css` (the only stylesheet), `js/<page>.js`. Links are relative.
+- A new page: copy `index.html`. The header and the footer are the same in every page: a new link goes into all of them.
+- Colours, spaces and widths only as custom properties of `:root`, for light and dark. Text from data goes in with `textContent`, never `innerHTML`.

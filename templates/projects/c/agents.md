@@ -1,0 +1,7 @@
+- C11, CMake 3.16 or newer, standard library only. A new dependency needs the captain's yes.
+- Run: `./build/@SLUG@ info`. Tests: `sh check.sh`; one test: `sh check.sh -R test_version`. They run with the address and undefined behaviour sanitizers.
+- `src/core/` is portable to a microcontroller: no `malloc`, `printf`, global state nor arrays of variable length. The caller gives the memory. `src/main.c` only reads arguments and prints. `tests/test_<module>.c`.
+- A new file in `src/core/` or `tests/` needs no change in CMake. Copy `version` for a new module. Public names start with `app_`.
+- What can fail returns `enum app_status` and writes its result through a pointer, only when it goes well.
+- Sizes are `size_t` and travel with their pointer. Whole numbers have a fixed width (`<stdint.h>`). Check before the arithmetic that could overflow, not after.
+- Warnings are errors. Exit codes: 0 fine, 1 a user error, 2 wrong arguments.

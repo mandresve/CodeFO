@@ -1,0 +1,7 @@
+- Python 3.9 or newer (`Optional[str]`, never `str | None`) and FastAPI; a page without a build. A new dependency needs the captain's yes.
+- Run: `.venv/bin/python -m uvicorn app.main:app`. Tests: `sh check.sh`; one file: `sh check.sh tests/test_main.py`.
+- `app/main.py` builds the app and its routes; only `app/link.py` imports `serial`. The rest are rules without a server, each with its `tests/test_<module>.py`.
+- A board, real or simulated, has `read_lines()`, `write_line(line)` and `close()`. Only one part of the program owns it, and every client reads from that part.
+- Lines follow `docs/PROTOCOL.md`. Values stay in thousandths, as `int`, until they are drawn.
+- `public/`: no JavaScript libraries, nor files from other servers. Data goes in with `textContent`, never `innerHTML`.
+- Never listen on more than `127.0.0.1`. Tests never open a real port, wait nor sleep: the clock and the port are given to the code.

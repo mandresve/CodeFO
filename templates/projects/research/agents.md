@@ -1,0 +1,7 @@
+- Python 3.9 or newer (`Optional[str]`, never `str | None`), NumPy, SciPy and Matplotlib. A new dependency needs the captain's yes.
+- Run: `.venv/bin/python -m app run example`. Tests: `sh check.sh`; one file: `sh check.sh tests/test_model.py`.
+- `app/model.py` is pure: no files, clock nor global state, and each random choice takes a seed. A change in the model comes with a test against a case with a known answer.
+- `app/<module>.py`: one step, with its `tests/test_<module>.py`. Only `app/__main__.py`, `app/sweep.py` and `app/report.py` touch files.
+- Names carry the unit: `time_s`, `mass_kg`. A bad parameter is a `ValueError` that names it.
+- Results (`out/`) come only from commands: never edited by hand, never in git. Never invent data, references or results: a number in a document is one that a command printed.
+- Many runs go to `cfo farm --sweep`, one for each `{i}`; that works on this machine too.

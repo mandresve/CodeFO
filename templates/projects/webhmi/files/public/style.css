@@ -1,0 +1,19 @@
+/* Colours and spaces live here and nowhere else. Text on background: at least 4.5 of contrast, in light and in dark. */
+:root {
+  color-scheme: light dark;
+  --background: #ffffff;
+  --text: #1b1f24;
+  --muted: #57606a;
+  --accent: #0b5cad;
+  --space: 1rem;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --background: #12161b; --text: #e6e8eb; --muted: #a3adb8; --accent: #7db7ff; }
+}
+*, *::before, *::after { box-sizing: border-box; }
+body { margin: 0; background: var(--background); color: var(--text); font: 1.0625rem/1.5 system-ui, sans-serif; }
+main { max-width: 64rem; margin: 0 auto; padding: var(--space); }
+h1 { font-size: 1.25rem; color: var(--muted); }
+.value { margin: 0; font-size: clamp(3rem, 14vw, 8rem); line-height: 1.1; font-variant-numeric: tabular-nums; }
+.value.old { color: var(--muted); }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
