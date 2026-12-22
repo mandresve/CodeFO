@@ -1,0 +1,6 @@
+- Rust 2024, standard library only. A new crate needs the captain's yes. No `unsafe`.
+- Run: `cargo run -- info`. Tests: `sh check.sh` (format, clippy without warnings, tests); one file: `sh check.sh --test cli`.
+- `src/lib.rs` and its modules (`core_rules`): the rules and the data, which never print. `src/main.rs`: arguments, messages and exit codes, nothing else.
+- Tests of a module at its end, in `#[cfg(test)] mod tests`; tests of the program in `tests/cli.rs`.
+- What can fail returns `Result` with an error `enum` that implements `Display` and `std::error::Error`. No `unwrap` or `expect` outside tests.
+- Exit codes: 0 fine, 1 an error the user can fix, in one line, 2 wrong arguments. `cargo fmt` before each commit; `Cargo.lock` is committed.

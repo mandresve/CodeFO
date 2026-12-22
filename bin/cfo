@@ -584,7 +584,12 @@ template_path() {   # template_path NAME — its folder
   for d in "$TEMPLATE_DIR/$1" "$CFO_HOME/templates/projects/$1"; do [ -f "$d/template.conf" ] && { printf '%s' "$d"; return 0; }; done
   die "no template '$1' (cfo templates lists them)"
 }
-template_get() { ( TITLE=""; TEST=""; SETUP=":"; NEEDS=""; IGNORE=""; QUESTIONS=""; . "$1/template.conf"; eval "printf '%s' \"\$$2\"" ); }   # template_get DIR KEY
+template_get() { ( TITLE=""; TEST=""; SETUP=":"; NEEDS=""; IGNORE=""; QUESTIONS=""; INCLUDE=""; . "$1/template.conf"; eval "printf '%s' \"\$$2\"" ); }   # template_get DIR KEY
+template_dirs() {   # template_dirs DIR — the template's folder, then the shared parts it includes; the first one that has a file wins
+  printf '%s\n' "$1"
+  for part in $(template_get "$1" INCLUDE); do valid_id name "$part"; [ -d "$CFO_HOME/templates/parts/$part" ] || die "no part '$part' (INCLUDE in $1/template.conf)"
+    printf '%s\n' "$CFO_HOME/templates/parts/$part"; done
+}
 template_new() {   # is the project in this folder still to be written? What a new repository on GitHub brings does not count
   [ -z "$(ls -A | grep -vxE '\.git|\.gitignore|\.gitattributes|\.codefo|\.claude|\.vscode|\.idea|\.DS_Store|README(\.md)?|LICENSE(\.md|\.txt)?')" ]
 }
@@ -649,23 +654,33 @@ template_apply() {   # template_apply NAME PROJECT — the starter files, the do
   answer FEATURES "${list:-(not said yet)}"
   for k in ABOUT USERS LIMITS; do answered $k || answer $k "(not said yet)"; done
   : > "$CONF_DIR/starter.files"
-  [ ! -d "$dir/files" ] || ( cd "$dir/files" && find . -type f ! -name .DS_Store | sed 's|^\./||' | sort ) | while read -r f; do put "$dir/files/$f" "$f"; done
+  template_dirs "$dir" | while read -r d; do [ ! -d "$d/files" ] || ( cd "$d/files" && find . -type f ! -name .DS_Store | sed 's|^\./||' | sort ) | while read -r f; do
+    grep -qxF -- "$f" "$CONF_DIR/starter.files" || put "$d/files/$f" "$f"; done; done
   put "$CFO_HOME/templates/BRIEF.md" docs/BRIEF.md
   put "$CFO_HOME/templates/CLAUDE.md" CLAUDE.md
   if [ ! -e AGENTS.md ]; then
-    { sed '/^<!-- Fill in/,$d' "$CFO_HOME/templates/AGENTS.md"; [ ! -f "$dir/agents.md" ] || fill "$dir/agents.md"; } > AGENTS.md; fi
+    { sed '/^<!-- Fill in/,$d' "$CFO_HOME/templates/AGENTS.md"; template_dirs "$dir" | while read -r d; do [ ! -f "$d/agents.md" ] || fill "$d/agents.md"; done; } > AGENTS.md; fi
   for f in "$dir"/tasks/*.md; do [ ! -f "$f" ] || [ -e ".codefo/tasks/$(basename "$f")" ] || fill "$f" > ".codefo/tasks/$(basename "$f")"; done
   template_get "$dir" IGNORE | tr ' ' '\n' | while read -r l || [ -n "$l" ]; do [ -z "$l" ] || grep -qxF -- "$l" .gitignore 2>/dev/null || printf '%s\n' "$l" >> .gitignore; done
   [ ! -f .gitignore ] || echo .gitignore >> "$CONF_DIR/starter.files"
   say "started from the '$1' template: $(grep -vcx .gitignore "$CONF_DIR/starter.files" | tr -d ' ') files, docs/BRIEF.md with your answers"
 }
+install_hint() {   # install_hint PROGRAM MANAGER — how to get it there
+  case "$1/$2" in
+    c++/brew|c++/macos) echo "xcode-select --install"; return ;; cargo/*) echo "https://rustup.rs, or $2 install $([ "$2" = brew ] && echo rust || echo cargo)"; return ;;
+    */macos) echo "install Homebrew (https://brew.sh), then brew install $1" | sed 's/python3$/python/'; return ;; */) echo "install $1 there"; return ;;
+    python3/brew) set -- python brew ;; npm/brew) set -- node brew ;; c++/apt) set -- g++ apt ;; c++/dnf) set -- gcc-c++ dnf ;; node/dnf|node/apt) echo "https://nodejs.org (the one of $2 is often old)"; return ;; esac
+  if [ "$2" = brew ]; then echo "brew install $1"; else echo "sudo $2 install $1"; fi
+}
+MANAGER='for m in brew apt dnf; do command -v $m >/dev/null 2>&1 && { echo $m; exit; }; done; [ "$(uname -s)" != Darwin ] || echo macos'
 needs_show() {   # needs_show WHERE NEEDS SETUP [remote] — warn when a program of the template is missing or too old there
+  if [ -n "${4:-}" ]; then manager=$(rsh "PATH=$(agent_path); $MANAGER"); else manager=$(sh -c "$MANAGER"); fi
   printf '%s\n' "$2" | tr ',' '\n' | while read -r c min; do
     [ -n "$c" ] || continue
     if [ -n "${4:-}" ]; then v=$(rsh "PATH=$(agent_path); $3; $c --version 2>&1"); else v=$(sh -c "$3; $c --version" 2>&1 </dev/null); fi
     v=$(printf '%s\n' "$v" | grep -v 'not found' | grep -oE '[0-9]+\.[0-9]+' | head -1)
     awk -v a="${v:-0.0}" -v b="$min" 'BEGIN { split(a, x, "."); split(b, y, "."); exit !(x[1] > y[1] + 0 || (x[1] == y[1] + 0 && x[2] + 0 >= y[2] + 0)) }' ||
-      warn "$1 has $([ -n "$v" ] && echo "$c $v" || echo "no $c"), and this template needs $min or newer: install it there, or point SETUP in .codefo/config to it. Until then the tests fail there"
+      warn "$1 has $([ -n "$v" ] && echo "$c $v" || echo "no $c"), and this template needs $min or newer: $(install_hint "$c" "$manager"). Until then the tests fail there (if it is somewhere else, SETUP in .codefo/config can point to it)"
   done
 }
 may_commit() {   # may_commit BRANCH — somebody agreed to it, and the branch is the one agents start from
@@ -685,7 +700,7 @@ cmd_templates() {   # cfo templates — what a new project can start from; show 
     show) d=$(template_path "${2:?$TEMPLATES_USAGE}") || exit 1
         say "$2: $(template_get "$d" TITLE)"; say "folder: $d"; say "tests:  $(template_get "$d" TEST)"; say "needs:  $(template_get "$d" NEEDS)"
         say "asks (--set KEY=VALUE):"; { printf '%s\n' "$BRIEF_QUESTIONS"; template_get "$d" QUESTIONS; echo; } | awk -F '|' 'NF { printf "  %-9s %s%s\n", $1, $NF, (NF > 2 ? " [" $2 "]" : "") }'
-        say "files:"; ( cd "$d/files" 2>/dev/null && find . -type f ! -name .DS_Store | sed 's|^\./|  |' | sort )
+        say "files:"; template_dirs "$d" | while read -r p; do ( cd "$p/files" 2>/dev/null && find . -type f ! -name .DS_Store | sed 's|^\./|  |' ); done | sort -u
         say "first tasks:"; for f in "$d"/tasks/*.md; do [ ! -f "$f" ] || printf '  %-14s %s\n' "$(basename "$f" .md)" "$(sed -n '1s/^# [^:]*: *//p' "$f")"; done ;;
     copy) d=$(template_path "${2:?$TEMPLATES_USAGE}") || exit 1; valid_id name "${3:?$TEMPLATES_USAGE}"
         [ ! -e "$TEMPLATE_DIR/$3" ] || die "you already have a template '$3': $TEMPLATE_DIR/$3"

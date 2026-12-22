@@ -14,18 +14,15 @@ Nothing may depend on one server or system: it has to run on macOS and on any Li
 answers `GET /health` and has passing tests.
 
 **Files**, all in `templates/projects/api/`:
-- `template.conf`: `TITLE='Web API: Python, FastAPI and SQLite'`, `TEST='sh check.sh'`, `NEEDS='python3 3.9'`, `NETWORK=1` with the comment
+- `template.conf`: `TITLE='Web API: Python, FastAPI and SQLite'`, `TEST='sh check.sh'`, `NEEDS='python3 3.9'`, `INCLUDE='pycheck'`, `NETWORK=1` with the comment
   `# Its tests download dependencies the first time.`, `IGNORE='*.db'`.
 - `files/requirements.txt`: `fastapi>=0.110,<1`, `uvicorn>=0.27,<1`, `httpx>=0.27,<1`, `pytest>=8,<9`, a line each.
-- `files/check.sh` (`#!/bin/sh`, `set -e`, `cd "$(dirname "$0")"`): the Python is `${PYTHON:-python3}`. When `.venv/ok` is missing or older than
-`requirements.txt` (`[ requirements.txt -nt .venv/ok ]`), it runs `rm -rf .venv`, makes `.venv` with `-m venv`, or with `uv venv --seed .venv` if that fails and
-`uv` exists, else ends with exit 1 and `check.sh: this Python cannot make environments (Debian, Ubuntu: apt install python3-venv)`; then
-`.venv/bin/python -m pip install -q --disable-pip-version-check -r requirements.txt` and `touch .venv/ok`. Last: `exec .venv/bin/python -m pytest -q "$@"`.
+- `files/check.sh` and an empty `files/conftest.py` come from the shared part `templates/parts/pycheck/`: read its `check.sh`, do not copy it.
 - `files/app/__init__.py` (empty), `files/app/main.py`: `create_app(db_path=None)` returns a `FastAPI(title="@NAME@")`; the path is `db_path`, or the
   variable `APP_DB`, or `app.db`; it is kept in `app.state.db_path`. `GET /health` returns `{"status": "ok"}`. At module level `app = create_app()`.
   Nothing is opened or created at import. Valid for Python 3.9: `Optional[str]`, never `str | None`.
 - `files/tests/test_health.py` with a `client` from `files/tests/conftest.py` (a fixture: `TestClient(create_app(str(tmp_path / "test.db")))`):
-  `test_health`, `test_unknown_path_is_404`, `test_importing_creates_no_file`. An empty `files/conftest.py` puts the project on the path.
+  `test_health`, `test_unknown_path_is_404`, `test_importing_creates_no_file`.
 - `files/README.md`: `sh check.sh`, then `.venv/bin/python -m uvicorn app.main:app --reload`, and that `/docs` shows the API.
 - `agents.md`: the lines of `cli`, for this layout: `app/main.py` only builds the app; a resource is one file, `app/<resource>.py`, with a
   `router`; SQL only in `app/store.py`, always with `?`; tests use `client`, never a real database. It has a `Tests: ` item with `sh check.sh`

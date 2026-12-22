@@ -50,6 +50,7 @@ A `CLAUDE.md`, `AGENTS.md` or `docs/BRIEF.md` inside `files/` replaces CodeFO's.
 | `NEEDS` | programs and their oldest version, `python3 3.9, node 20`. Each must answer `--version` |
 | `IGNORE` | lines for `.gitignore`, separated by spaces |
 | `QUESTIONS` | `KEY|default|question`, a line each. The answer is one word that code can use |
+| `INCLUDE` | shared parts of CodeFO (`templates/parts/`), copied too: `pycheck` (tests in their own Python environment), `notebooks` (Jupyter, with its skill for Claude Code), `serial` (the protocol between a board and its panel) |
 | `NETWORK=1` | its tests download dependencies (only CodeFO's own suite reads this) |
 
 Every file of the template can use these keys:

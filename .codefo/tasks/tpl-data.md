@@ -14,21 +14,17 @@ Nothing may depend on one server or system: it has to run on macOS and on any Li
 one command makes the report again from the raw data.
 
 **Files**, all in `templates/projects/data/`:
-- `template.conf`: `TITLE='Data analysis: Python and pandas, from raw files to a report'`, `TEST='sh check.sh'`, `NEEDS='python3 3.9'`, `NETWORK=1` with
+- `template.conf`: `TITLE='Data analysis: Python and pandas, from raw files to a report'`, `TEST='sh check.sh'`, `NEEDS='python3 3.9'`, `INCLUDE='pycheck notebooks'`, `NETWORK=1` with
   the comment `# Its tests download dependencies the first time.`, `IGNORE='data/raw/* !data/raw/README.md out/'`.
 - `files/requirements.txt`: `pandas>=2,<3`, `pytest>=8,<9`, a line each.
-- `files/check.sh` (`#!/bin/sh`, `set -e`, `cd "$(dirname "$0")"`): the Python is `${PYTHON:-python3}`. When `.venv/ok` is missing or older than
-`requirements.txt` (`[ requirements.txt -nt .venv/ok ]`), it runs `rm -rf .venv`, makes `.venv` with `-m venv`, or with `uv venv --seed .venv` if that fails and
-`uv` exists, else ends with exit 1 and `check.sh: this Python cannot make environments (Debian, Ubuntu: apt install python3-venv)`; then
-`.venv/bin/python -m pip install -q --disable-pip-version-check -r requirements.txt` and `touch .venv/ok`. Last: `exec .venv/bin/python -m pytest -q "$@"`.
+- `files/check.sh` and an empty `files/conftest.py` come from the shared part `templates/parts/pycheck/`: read its `check.sh`, do not copy it.
 - `files/data/raw/README.md`: raw files go here, never edited and never committed; a list to fill in with file, origin, date and licence.
 - `files/app/__init__.py` (empty), `files/app/load.py`: `class DataError(Exception)` and `read_csv(path, columns)`: reads UTF-8 with
   `dtype=str` and `keep_default_na=False`, returns only `columns` in that order; `DataError` that names the file when it does not exist, and that names the
   columns when some are missing.
 - `files/app/__main__.py`: `main(argv=None)` with `raw` (default `data/raw`) and `--out` (default `out`): prints `3 raw files in data/raw` (it counts the `*.csv`)
   and returns 0; a folder that does not exist: `@SLUG@: no folder X` to stderr and 1.
-- `files/tests/test_load.py` and `files/tests/test_main.py`: a test for each behaviour above, files made in `tmp_path`, accents included. An empty
-  `files/conftest.py` puts the project on the path.
+- `files/tests/test_load.py` and `files/tests/test_main.py`: a test for each behaviour above, files made in `tmp_path`, accents included.
 - `files/README.md`: `sh check.sh`, then `.venv/bin/python -m app`.
 - `agents.md`: the lines of `cli`, for this layout: one step is one file with pure functions (a DataFrame in, a new DataFrame out, the input is never
   changed); only `load.py` and `report.py` touch files; tests use small tables written in the test, never real data; real data never goes into git, tasks or

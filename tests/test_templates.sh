@@ -79,12 +79,18 @@ check "its own CLAUDE.md wins" '[ "$(cat CLAUDE.md)" = "# house rules for House.
 check "names with spaces, modes and binary files are kept; what is not a key stays" '[ "$("./run me.sh")" = "house-app @OTHER@ a@b.c" ] && cmp -s logo.bin "$M/files/logo.bin" && git ls-files | grep -q "run me.sh"'
 check "TEST, SETUP and .gitignore come from it" 'grep -q "^TEST=.true.$" .codefo/config && grep -q "^SETUP=.\. \./env.$" .codefo/config && grep -qx out/ .gitignore'
 check "a program that is old or missing is said, and nothing stops" 'printf "%s" "$out" | grep -q "node 10.24, and this template needs 20.5" && printf "%s" "$out" | grep -q "no nothere, and this template needs 1.0"'
+check "and it says how to install it with what the machine has" 'printf "%s" "$out" | grep "no nothere" | grep -Eq "brew install nothere|sudo (apt|dnf) install nothere|install nothere there"'
 printf '#!/bin/sh\necho v20.10.1\n' > "$T/bin/node"; new newer
 check "20.10 is newer than 20.5" '! "$CFO" init --yes --template mine 2>&1 | grep -q "node 20"'
 cp -R "$M" "$CODEFO_CONFIG_DIR/templates/cli"
 check "one with the name of CodeFO's replaces it" '"$CFO" templates | grep "^  cli" | grep -q "House style (yours)"'
 rm -r "$CODEFO_CONFIG_DIR/templates/cli"
 check "show says what it asks, its files and its tasks" '"$CFO" templates show cli >"$T/o"; grep -q "ITEM .*\[item\]" "$T/o" && grep -q "ABOUT" "$T/o" && grep -q "app/cli.py" "$T/o" && grep -q "base-store  *each @ITEM@" "$T/o"'
+
+mkdir -p "$M/files/tests"; echo mine > "$M/files/conftest.py"; echo "INCLUDE='pycheck notebooks'" >> "$M/template.conf"
+new parts; "$CFO" init --yes --template mine >/dev/null 2>&1
+check "the parts it includes come too, and its own file wins" '[ -f check.sh ] && [ -f .claude/skills/notebooks/SKILL.md ] && [ "$(cat conftest.py)" = mine ] && grep -q "^- Notebooks" AGENTS.md && [ -z "$(git status --porcelain)" ]'
+check "a notebook with outputs is refused, a clean one is not" '(cd tests && python3 -c "import test_notebooks as t; t.test_notebooks_are_committed_without_outputs()") && sed "s/\"outputs\": \[\]/\"outputs\": [1]/" notebooks/example.ipynb > notebooks/dirty.ipynb && ! (cd tests && python3 -c "import test_notebooks as t; t.test_notebooks_are_committed_without_outputs()") 2>/dev/null'
 
 # ---- the access to the remote ----
 git init -q --bare "$T/remote.git"; new pushed
