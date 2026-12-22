@@ -10,10 +10,15 @@ and level of detail, tasks included. Read also `templates/parts/serial/files/doc
 **Data that is the same in every template.** Files say `@NAME@` (the project) and `@SLUG@` (the same in small letters with `-`). `@ABOUT@` only in
 `README.md`. It has to run on macOS and on any Linux, with only what `NEEDS` lists, also on a machine without a screen or a serial port.
 
+`docs/DESIGN.md` and the rules for screens come from the shared part `ui` (`templates/parts/ui/`): do not repeat them.
+
 **Rule.** `cfo init --template hmi` gives a desktop panel in Python with PySide6 (Qt) that shows the readings of a board and sends it orders. It works without a board, with a simulated one, and its tests without a screen.
 
+`README.md` starts with `# @NAME@` and `@ABOUT@`, as in the pattern: CodeFO puts its header, badges and footer. `BADGES='...'` in `template.conf` names the main libraries that
+`NEEDS` does not have, such as `FastAPI, SQLite 3`; no badge for Python, C++ or CMake versions already in `NEEDS`.
+
 **Files**, all in `templates/projects/hmi/`; `docs/PROTOCOL.md` comes from the shared part `serial`: do not copy it. `check.sh` and `conftest.py` come from the shared part `pycheck`: do not copy them. Python 3.9: `Optional[str]`, never `str | None`.
-- `template.conf`: `TITLE='Desktop control panel (HMI): Python and Qt, talks to a board by serial'`, `TEST='sh check.sh'`, `NEEDS='python3 3.9'`, `INCLUDE='pycheck serial'`, `NETWORK=1` with the comment. No `QUESTIONS`.
+- `template.conf`: `TITLE='Desktop control panel (HMI): Python and Qt, talks to a board by serial'`, `TEST='sh check.sh'`, `NEEDS='python3 3.9'`, `INCLUDE='pycheck serial ui'`, `TOOLS='frontend-design'`, `NETWORK=1` with the comment. No `QUESTIONS`.
 - `files/requirements.txt`: `PySide6-Essentials>=6.5,<7`, `pyqtgraph>=0.13,<1`, `pyserial>=3.5,<4`, `pytest>=8,<9`.
 - `files/app/checksum.py`: `checksum(body)` returns the two digits, `with_sum(body)` returns `BODY*HH`.
 - `files/app/simulated.py`: `SimulatedBoard(clock=time.monotonic)` with `read_lines()` (the `T` lines due since the last call, one every 100 ms; the value goes a tenth of the way to the target each time, from 20000), `write_line(line)` (answers

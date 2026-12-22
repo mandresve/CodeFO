@@ -12,6 +12,9 @@ and level of detail, tasks included. Do not read `bin/cfo` nor `tests/`.
 
 **Rule.** `cfo init --template research` gives a computational study that another person can repeat: the question and the analysis are written before the results, and each figure comes from one command.
 
+`README.md` starts with `# @NAME@` and `@ABOUT@`, as in the pattern: CodeFO puts its header, badges and footer. `BADGES='...'` in `template.conf` names the main libraries that
+`NEEDS` does not have, such as `FastAPI, SQLite 3`; no badge for Python, C++ or CMake versions already in `NEEDS`.
+
 **Files**, all in `templates/projects/research/`; `check.sh` and `conftest.py` come from the shared part `pycheck`: do not copy them. Python 3.9: `Optional[str]`, never `str | None`.
 - `template.conf`: `TITLE='Scientific research: simulations and experiments that can be repeated'`, `TEST='sh check.sh'`, `NEEDS='python3 3.9'`, `INCLUDE='pycheck notebooks'`, `NETWORK=1` with the comment, `IGNORE='data/raw/* !data/raw/README.md out/'`. No `QUESTIONS`.
 - `files/requirements.txt`: `numpy>=1.26,<3`, `scipy>=1.11,<2`, `matplotlib>=3.8,<4`, `pytest>=8,<9`. `files/data/raw/README.md` as in `data`.

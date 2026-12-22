@@ -141,6 +141,17 @@ check "nothing found is said" 'touch "$HOME/nothing"; ! "$CFO" find zzz >"$T/o" 
 check "find --get takes only repositories" 'for u in "ext::sh -c x" "--upload-pack=x" "file:///etc" "a/b/c" "../x"; do ! "$CFO" find --get "$u" >/dev/null 2>&1 || exit 1; done; [ -z "$(ls -A "$CODEFO_CONFIG_DIR/refs" 2>/dev/null)" ]'
 git -C "$T/House.App" config --global url."$T/House.App".insteadOf https://github.com/a/house
 check "find --get keeps a copy outside the project, with the commit and the licence" '"$CFO" find --get a/house >"$T/o" && [ -f "$CODEFO_CONFIG_DIR/refs/a_house/CLAUDE.md" ] && grep -q "@ $(git -C "$T/House.App" rev-parse --short=12 HEAD)" "$T/o" && grep -q "licence: none" "$T/o" && [ -z "$(git status --porcelain)" ]'
+# ---- skills made by others: exact, with their licence, and only their folder ----
+SK="$T/skillrepo"; mkdir -p "$SK/skills/good" "$SK/skills/linked" "$SK/other"; (cd "$SK" && git init -q && echo '# good' > skills/good/SKILL.md && echo help > skills/good/more.md && echo x > skills/linked/SKILL.md && ln -s /etc/hosts skills/linked/hosts && echo big > other/big && git add -A && git commit -qm one)
+nolic=$(git -C "$SK" rev-parse HEAD); echo "MIT License" > "$SK/LICENSE.md"; git -C "$SK" add -A; git -C "$SK" commit -qm two; sha=$(git -C "$SK" rev-parse HEAD); git -C "$SK" config uploadpack.allowAnySHA1InWant true; git -C "$SK" config uploadpack.allowFilter true
+git config --global url."file://$SK".insteadOf https://github.com/o/r
+new skilled; CFO_TOOLS=none "$CFO" init --yes >/dev/null 2>&1
+check "skill add takes one folder of one commit, with its licence and where it is from" 'CFO_TOOLS=none "$CFO" skill add "o/r@$sha" skills/good >"$T/o" 2>&1; [ -f .claude/skills/good/more.md ] && grep -q MIT .claude/skills/good/LICENSE.txt && grep -q "$sha" .claude/skills/good/SOURCE && [ ! -e .claude/skills/big ] && grep -q "^SKILLS=.o/r@$sha:skills/good.$" .codefo/config && grep -q "read .claude/skills/good/SKILL.md" "$T/o"'
+check "without a licence, or with links out of it, it is refused" '! CFO_TOOLS=none "$CFO" skill add "o/r@$nolic" skills/linked >"$T/o" 2>&1 && grep -q "no licence" "$T/o" && ! CFO_TOOLS=none "$CFO" skill add "o/r@$sha" skills/linked >"$T/o" 2>&1 && grep -q "links" "$T/o" && [ ! -e .claude/skills/linked ]'
+check "what is not exact is refused" 'for a in "o/r@abc skills/good" "o/r@$sha ../good" "o/r@$sha /etc" "o;r skills/good"; do ! CFO_TOOLS=none "$CFO" skill add $a >/dev/null 2>&1 || exit 1; done'
+check "cfo tools brings it back on another machine" 'rm -r .claude; CFO_TOOLS=none "$CFO" tools >/dev/null 2>&1; [ -f .claude/skills/good/SKILL.md ]'
+echo "SKILLS='o/r@$sha:skills/good'" >> "$M/template.conf"; new withskill; CFO_TOOLS=none "$CFO" init --yes --template mine >"$T/o" 2>&1
+check "a template's skills are installed and committed by init" 'git ls-files | grep -qx .claude/skills/good/SOURCE && [ -z "$(git status --porcelain)" ]'
 new asked; : > "$T/gh.log"
 check "Enter never creates a repository" 'yes "" | CFO_INTERACTIVE=yes "$CFO" init >/dev/null 2>&1; ! grep -q "repo create" "$T/gh.log"'
 fi

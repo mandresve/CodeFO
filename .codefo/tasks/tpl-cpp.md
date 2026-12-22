@@ -13,6 +13,9 @@ Nothing may depend on one server or system: it has to run on macOS and on any Li
 **Rule.** `cfo init --template cpp` gives a C++17 program with CMake: a library with the rules, a thin program on top, and tests without any
 test framework to download.
 
+`README.md` starts with `# @NAME@` and `@ABOUT@`, as in the pattern: CodeFO puts its header, badges and footer. `BADGES='...'` in `template.conf` names the main libraries that
+`NEEDS` does not have, such as `FastAPI, SQLite 3`; no badge for Python, C++ or CMake versions already in `NEEDS`.
+
 **Files**, all in `templates/projects/cpp/`:
 - `template.conf`: `TITLE='C++17 program or game core: CMake, a pure library and tests'`, `TEST='sh check.sh'`, `NEEDS='cmake 3.16, c++ 8.0'`, `IGNORE='build/'`.
 - `files/check.sh` (`#!/bin/sh`, `set -e`, `cd "$(dirname "$0")"`): `cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug > /dev/null`, `cmake --build build -j "${JOBS:-4}"`,

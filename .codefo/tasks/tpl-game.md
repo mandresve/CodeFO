@@ -10,10 +10,15 @@ and level of detail, tasks included. Do not read `bin/cfo` nor `tests/`.
 **Data that is the same in every template.** Files say `@NAME@` (the project) and `@SLUG@` (the same in small letters with `-`). `@ABOUT@` only in
 `README.md`. It has to run on macOS and on any Linux, with only what `NEEDS` lists, also on a machine without a screen or a serial port.
 
+`docs/DESIGN.md` and the rules for screens come from the shared part `ui` (`templates/parts/ui/`): do not repeat them.
+
 **Rule.** `cfo init --template game` gives a 2D game in C++17 with raylib: the rules are a pure library that is tested without a window, and the window only draws and reads keys.
 
+`README.md` starts with `# @NAME@` and `@ABOUT@`, as in the pattern: CodeFO puts its header, badges and footer. `BADGES='...'` in `template.conf` names the main libraries that
+`NEEDS` does not have, such as `FastAPI, SQLite 3`; no badge for Python, C++ or CMake versions already in `NEEDS`.
+
 **Files**, all in `templates/projects/game/`:
-- `template.conf`: `TITLE='Video game or serious game: C++17 and raylib, rules tested without a window'`, `TEST='sh check.sh'`, `NEEDS='cmake 3.16, c++ 8.0'`, `IGNORE='build/ build-game/'`. No `QUESTIONS`.
+- `template.conf`: `TITLE='Video game or serious game: C++17 and raylib, rules tested without a window'`, `TEST='sh check.sh'`, `NEEDS='cmake 3.16, c++ 8.0'`, `IGNORE='build/ build-game/'`, `INCLUDE='ui'`, `TOOLS='frontend-design'`. No `QUESTIONS`.
 - `files/check.sh`: the one of `cpp`. `files/play.sh`: configures `build-game` with `-DGAME_WINDOW=ON -DCMAKE_BUILD_TYPE=Release`, builds it and runs `build-game/@SLUG@`.
 - `files/CMakeLists.txt`: the one of `cpp`, but the program is only built with the option `GAME_WINDOW` (OFF), which gets raylib 5.5 with `FetchContent` (`https://github.com/raysan5/raylib.git`, tag `5.5`, `GIT_SHALLOW`, examples off) and does not apply `-Werror` to it. So the tests need no network.
 - `files/src/core/world.h/.cpp`: `struct Input { bool left, right, up, down; }`, `struct World { std::uint64_t tick; int x, y; }` (thousandths of a unit), `step(World&, const Input&)`: 60 steps each second, 100 for each step, opposite keys cancel, kept inside 0..100000.

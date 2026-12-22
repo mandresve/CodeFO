@@ -10,11 +10,16 @@ Kind: code
 word, the thing it keeps). `@ABOUT@` only in `README.md`. Never write a plural of `@ITEM@`. `QUESTIONS` is the line of `cli`, unchanged.
 Nothing may depend on one server or system: it has to run on macOS and on any Linux, with only what `NEEDS` lists.
 
+`docs/DESIGN.md` and the rules for screens come from the shared part `ui` (`templates/parts/ui/`): do not repeat them.
+
 **Rule.** `cfo init --template site` gives a web site of plain HTML, CSS and JavaScript, without a build, that any host can serve, and tests that read
 its pages. `@ABOUT@` cannot go into HTML: write `Write here what @NAME@ offers.` instead.
 
+`README.md` starts with `# @NAME@` and `@ABOUT@`, as in the pattern: CodeFO puts its header, badges and footer. `BADGES='...'` in `template.conf` names the main libraries that
+`NEEDS` does not have, such as `FastAPI, SQLite 3`; no badge for Python, C++ or CMake versions already in `NEEDS`.
+
 **Files**, all in `templates/projects/site/`:
-- `template.conf`: `TITLE='Web site: plain HTML, CSS and JavaScript, no build'`, `TEST='python3 -m unittest discover -s tests -q'`, `NEEDS='python3 3.6'`.
+- `template.conf`: `TITLE='Web site: plain HTML, CSS and JavaScript, no build'`, `TEST='python3 -m unittest discover -s tests -q'`, `NEEDS='python3 3.6'`, `INCLUDE='ui'`, `TOOLS='frontend-design'`.
 - `files/public/index.html`: `lang="en"`, charset, viewport, `<title>@NAME@</title>`, a meta description, a link that skips to `#main`, `header` with a `nav` (one link, `index.html`),
   `main id="main"` with one `h1`, `footer`; `css/style.css` and `js/main.js` (`defer`). Links are relative, so it also works in a subfolder.
 - `files/public/css/style.css`: about 50 lines: custom properties for colours, space and width; light and dark with `prefers-color-scheme`; the system's font; visible

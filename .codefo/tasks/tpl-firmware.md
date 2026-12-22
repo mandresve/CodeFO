@@ -13,6 +13,9 @@ and level of detail, tasks included. Read also `templates/parts/pycheck/files/ch
 **Rule.** `cfo init --template firmware` gives a C++17-style project (the AVR compiler only has C++11 and no standard library: `lib/core` uses neither exceptions, `new`, nor
 `std::`) that builds for an Arduino Uno and an STM32F103, with its logic tested on the computer, without a board.
 
+`README.md` starts with `# @NAME@` and `@ABOUT@`, as in the pattern: CodeFO puts its header, badges and footer. `BADGES='...'` in `template.conf` names the main libraries that
+`NEEDS` does not have, such as `FastAPI, SQLite 3`; no badge for Python, C++ or CMake versions already in `NEEDS`.
+
 **Files**, all in `templates/projects/firmware/`; `docs/PROTOCOL.md` comes from the shared part `serial`: do not copy it.
 - `template.conf`: `TITLE='Firmware: Arduino and STM32 with PlatformIO, C++ tested without a board'`, `TEST='sh check.sh'`, `NEEDS='python3 3.9, c++ 8.0'`, `INCLUDE='serial'`, `NETWORK=1` with the comment of
   `api`, `IGNORE='.pio/'`. No `QUESTIONS`.

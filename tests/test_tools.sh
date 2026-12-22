@@ -104,7 +104,7 @@ rm -rf "$CODEFO_CONFIG_DIR/tools"; touch "$HOME/no-network"
 new offline; out=$("$CFO" init --yes 2>&1); rc=$?
 check "without a network init goes on, and says how to try again" '[ $rc = 0 ] && git show HEAD:.codefo/config >/dev/null && [ "$(printf "%s\n" "$out" | grep -c "cfo tools")" -ge 2 ]'
 check "a half installation is not left behind" '[ ! -e "$CODEFO_CONFIG_DIR/tools/graphify" ]'
-rm "$HOME/no-network"; new asked; echo x > x; printf 'y\n\nn\n\n' | CFO_INTERACTIVE=yes "$CFO" init > "$T/asked.log" 2>&1
+rm "$HOME/no-network"; new asked; echo x > x; printf 'y\n\n\nn\n\n' | CFO_INTERACTIVE=yes "$CFO" init > "$T/asked.log" 2>&1
 check "a person can say no" 'grep -q "Ponytail" "$T/asked.log" && grep -q "^TOOLS=..$" .codefo/config'
 
 echo "cfo tools tests: $pass passed, $fail failed"

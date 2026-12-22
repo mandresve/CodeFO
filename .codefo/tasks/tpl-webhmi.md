@@ -10,10 +10,15 @@ and level of detail, tasks included. Read also `files/app/main.py`, `files/tests
 **Data that is the same in every template.** Files say `@NAME@` (the project) and `@SLUG@` (the same in small letters with `-`). `@ABOUT@` only in
 `README.md`. It has to run on macOS and on any Linux, with only what `NEEDS` lists, also on a machine without a screen or a serial port.
 
+`docs/DESIGN.md` and the rules for screens come from the shared part `ui` (`templates/parts/ui/`): do not repeat them.
+
 **Rule.** `cfo init --template webhmi` gives the panel of `hmi` as a web application: FastAPI on the computer that has the board, and a page without a build. It works with a simulated board.
 
+`README.md` starts with `# @NAME@` and `@ABOUT@`, as in the pattern: CodeFO puts its header, badges and footer. `BADGES='...'` in `template.conf` names the main libraries that
+`NEEDS` does not have, such as `FastAPI, SQLite 3`; no badge for Python, C++ or CMake versions already in `NEEDS`.
+
 **Files**, all in `templates/projects/webhmi/`; `docs/PROTOCOL.md` comes from the shared part `serial`: do not copy it. `check.sh` and `conftest.py` come from the shared part `pycheck`: do not copy them. Python 3.9: `Optional[str]`, never `str | None`.
-- `template.conf`: `TITLE='Control panel in the browser: FastAPI, live data from a board by serial'`, the rest as `hmi`, `INCLUDE` too.
+- `template.conf`: `TITLE='Control panel in the browser: FastAPI, live data from a board by serial'`, the rest as `hmi`, `INCLUDE` and `TOOLS` too.
 - `files/requirements.txt`: `fastapi>=0.110,<1`, `uvicorn[standard]>=0.27,<1`, `httpx>=0.27,<1`, `pyserial>=3.5,<4`, `pytest>=8,<9`.
 - `files/app/checksum.py`, `files/app/simulated.py` and their tests: those of `hmi`, byte for byte.
 - `files/app/main.py`: `create_app(board=None)` (a `SimulatedBoard` when `None`); `GET /health`; `GET /api/latest` returns the last `{"ms": 1500, "value": 23750}` or `null` for both; serves `public/` at `/`.

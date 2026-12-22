@@ -1,0 +1,6 @@
+- C# with nullable types, .NET 10, Avalonia and CommunityToolkit.Mvvm. A new package needs the captain's yes. Warnings are errors.
+- Tests: `sh check.sh`; one class: `sh check.sh --filter WindowTests`. They never open a window.
+- `src/Core/`: the rules and the data, without Avalonia. `src/App/`: a view model (`*ViewModel.cs`) and a window (`*.axaml`) for each screen. `tests/<Name>Tests.cs`.
+- A view model has the state and the commands (`[ObservableProperty]`, `[RelayCommand]`) and never touches a control. Code behind a window: only `InitializeComponent()`.
+- What takes time is `async` with a `CancellationToken`, and the window never waits. Never `.Result`, `.Wait()` nor `async void`.
+- Colours, sizes and spaces only in `src/App/Design.axaml`. Each control has a name for screen readers (`AutomationProperties.Name`) when its text does not say it.

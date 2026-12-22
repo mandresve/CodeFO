@@ -13,6 +13,9 @@ Nothing may depend on one server or system: it has to run on macOS and on any Li
 **Rule.** `cfo init --template api` gives a small web API in Python with FastAPI and SQLite (`sqlite3` of the standard library, no ORM) that
 answers `GET /health` and has passing tests.
 
+`README.md` starts with `# @NAME@` and `@ABOUT@`, as in the pattern: CodeFO puts its header, badges and footer. `BADGES='...'` in `template.conf` names the main libraries that
+`NEEDS` does not have, such as `FastAPI, SQLite 3`; no badge for Python, C++ or CMake versions already in `NEEDS`.
+
 **Files**, all in `templates/projects/api/`:
 - `template.conf`: `TITLE='Web API: Python, FastAPI and SQLite'`, `TEST='sh check.sh'`, `NEEDS='python3 3.9'`, `INCLUDE='pycheck'`, `NETWORK=1` with the comment
   `# Its tests download dependencies the first time.`, `IGNORE='*.db'`.

@@ -22,6 +22,7 @@ LIMIT_MINUTES=60                 # how long such a lane gets no new task, unless
 GRAPHIFY_HOME="$CONF_DIR/tools/graphify"   # Graphify's own Python environment
 GRAPHIFY_VERSION=0.9.131         # the version cfo map was tested with
 PONYTAIL_REPO=https://github.com/DietrichGebert/ponytail.git
+DESIGN_REPO=anthropics/claude-plugins-official   # frontend-design: how to design a screen; only in projects that have screens
 TOOLS_DEFAULT='ponytail graphify'
 
 # ---- defaults (machine config, then a server's file, then the project config override them) ----
@@ -450,32 +451,34 @@ cmd_doctor() {
 # in every project; TOOLS in .codefo/config says which, CFO_TOOLS overrides it for one command. They need no server.
 project_tools() {   # the project's NAME and TOOLS
   ROOT=$(project_root); cd "$ROOT" || exit 1; [ -f .codefo/config ] || die "this project does not use CodeFO yet: cfo init"
-  NAME=""; TOOLS=$TOOLS_DEFAULT; . ./.codefo/config; TOOLS=${CFO_TOOLS-$TOOLS}
+  NAME=""; SKILLS=""; TOOLS=$TOOLS_DEFAULT; . ./.codefo/config; TOOLS=${CFO_TOOLS-$TOOLS}; [ -n "$TOOLS" ] || SKILLS=""
 }
-ponytail_state() {   # on, off (somebody turned it off), missing, or none (no Claude Code here), for the project in this folder
+plugin_of() { case "$1" in ponytail) echo ponytail@ponytail ;; frontend-design) echo frontend-design@claude-plugins-official ;; *) return 1 ;; esac; }   # a tool that is a Claude Code plugin
+plugin_state() {   # plugin_state PLUGIN@MARKETPLACE — on, off (somebody turned it off), missing, or none (no Claude Code here), for the project in this folder
   command -v claude >/dev/null 2>&1 || { echo none; return; }
   c=${CLAUDE_CONFIG_DIR:-$HOME/.claude}
   for f in .claude/settings.local.json .claude/settings.json "$c/settings.json"; do
-    case "$(grep -o '"ponytail@ponytail" *: *[a-z]*' "$f" 2>/dev/null)" in
-      *true) if grep -q '"ponytail@ponytail"' "$c/plugins/installed_plugins.json" 2>/dev/null; then echo on; else echo missing; fi; return ;;
+    case "$(grep -o "\"$1\" *: *[a-z]*" "$f" 2>/dev/null)" in
+      *true) if grep -q "\"$1\"" "$c/plugins/installed_plugins.json" 2>/dev/null; then echo on; else echo missing; fi; return ;;
       *false) echo off; return ;; esac
   done; echo missing
 }
 tools_missing() {   # the tools of the project that cfo tools can still add
-  for t in $TOOLS; do case "$t" in ponytail) [ "$(ponytail_state)" != missing ] || printf 'ponytail ' ;;
+  for t in $TOOLS; do case "$t" in ponytail|frontend-design) [ "$(plugin_state "$(plugin_of "$t")")" != missing ] || printf '%s ' "$t" ;;
     graphify) [ -x "$GRAPHIFY_HOME/bin/graphify" ] || printf 'graphify ' ;; esac; done
+  for x in $SKILLS; do skill_spec "$x"; [ -e ".claude/skills/$K_NAME" ] || printf 'skill:%s ' "$K_NAME"; done
 }
 tools_show() {
   for t in $TOOLS; do case "$t" in
-    ponytail) case "$(ponytail_state)" in on) say "ponytail: on in this project" ;; off) say "ponytail: off in Claude Code's settings (claude plugin enable ponytail@ponytail --scope local)" ;;
-      none) say "ponytail: no Claude Code here; the crew still follows its rules" ;; *) say "ponytail: not installed (cfo tools)" ;; esac ;;
+    ponytail|frontend-design) case "$(plugin_state "$(plugin_of "$t")")" in on) say "$t: on in this project" ;; off) say "$t: off in Claude Code's settings (claude plugin enable $(plugin_of "$t") --scope local)" ;;
+      none) say "$t: no Claude Code here$([ "$t" != ponytail ] || echo '; the crew still follows its rules')" ;; *) say "$t: not installed (cfo tools)" ;; esac ;;
     graphify) if [ -x "$GRAPHIFY_HOME/bin/graphify" ]; then say "graphify: on (cfo map)"; else say "graphify: not installed (cfo tools)"; fi ;;
-    *) warn "unknown tool '$t' in TOOLS (ponytail, graphify)" ;; esac; done
+    *) warn "unknown tool '$t' in TOOLS (ponytail, graphify, frontend-design)" ;; esac; done
 }
-install_ponytail() {   # for this project on this machine only: the setting is personal and stays out of git
-  say "installing Ponytail (a Claude Code plugin, $PONYTAIL_REPO)"
-  { claude plugin marketplace add "$PONYTAIL_REPO" && claude plugin install ponytail@ponytail --scope local; } </dev/null >"$CONF_DIR/tools.log" 2>&1 ||
-    { warn "Ponytail was not installed ($CONF_DIR/tools.log). Try again with: cfo tools"; return; }
+install_plugin() {   # install_plugin TOOL SOURCE — for this project on this machine only: the setting is personal and stays out of git
+  say "installing $1 (a Claude Code plugin, $2)"; id=$(plugin_of "$1")
+  { claude plugin marketplace add "$2" && claude plugin install "$id" --scope local; } </dev/null >"$CONF_DIR/tools.log" 2>&1 ||
+    { warn "$1 was not installed ($CONF_DIR/tools.log). Try again with: cfo tools"; return; }
   git check-ignore -q .claude/settings.local.json || { x=$(git rev-parse --git-path info/exclude); mkdir -p "$(dirname "$x")"; echo '.claude/settings.local.json' >> "$x"; }
   say "Claude Code loads it in its next session here"
 }
@@ -495,9 +498,44 @@ install_graphify() {   # its own environment, with a Python it supports, or the 
   fi
   warn "Graphify was not installed: it needs Python 3.11.5 to 3.14, or uv, and a network ($CONF_DIR/tools.log). Try again with: cfo tools"
 }
+# ---- skills made by others, for a kind of project: SKILLS in .codefo/config, "OWNER/REPO@COMMIT:FOLDER", separated by spaces. Only that
+# folder is downloaded, at that commit, into .claude/skills/, and committed: a skill is instructions for the agent, so it never changes by itself.
+SKILLS=""
+skill_spec() {   # skill_spec SPEC — sets K_REPO K_SHA K_PATH K_NAME; dies unless it is exact
+  printf '%s\n' "$1" | LC_ALL=C grep -qxE '[A-Za-z0-9_-]+/[A-Za-z0-9._-]+@[0-9a-f]{40}:[A-Za-z0-9_-][A-Za-z0-9._/-]*' && case "$1" in *..*) false ;; esac || die "skill '$1': wanted OWNER/REPO@COMMIT:FOLDER, with the 40 characters of the commit"
+  K_REPO=${1%%@*}; K_PATH=${1#*:}; K_PATH=${K_PATH%/}; K_SHA=${1#*@}; K_SHA=${K_SHA%%:*}; K_NAME=$(basename "$K_PATH")
+}
+install_skill() {   # install_skill SPEC — 1 when it could not
+  skill_spec "$1"; d=".claude/skills/$K_NAME"; [ ! -e "$d" ] || return 0
+  tmp=$(mktemp -d "$CONF_DIR/skill.XXXXXX") || return 1
+  if git init -q "$tmp/r" && git_quiet -C "$tmp/r" fetch -q --depth 1 --filter=blob:none "https://github.com/$K_REPO" "$K_SHA" 2>"$CONF_DIR/tools.log" &&
+     git -C "$tmp/r" remote add origin "https://github.com/$K_REPO" && git -C "$tmp/r" config remote.origin.promisor true && git -C "$tmp/r" config remote.origin.partialclonefilter blob:none &&
+     git -C "$tmp/r" sparse-checkout set --no-cone "/$K_PATH/" '/LICENSE*' '/LICENCE*' '/COPYING*' 2>>"$CONF_DIR/tools.log" && git_quiet -C "$tmp/r" checkout -q "$K_SHA" 2>>"$CONF_DIR/tools.log" && [ -f "$tmp/r/$K_PATH/SKILL.md" ]
+  then
+    l=$(ls "$tmp/r/$K_PATH" | grep -iE '^(licen[sc]e|copying)' | head -1); l=${l:+$K_PATH/$l}; l=${l:-$(ls "$tmp/r" | grep -iE '^(licen[sc]e|copying)' | head -1)}
+    if [ -z "$l" ]; then warn "skill $K_NAME has no licence, so it cannot be copied into your project"; rm -rf "$tmp"; return 1; fi
+    if [ -n "$(find "$tmp/r/$K_PATH" -type l)" ]; then warn "skill $K_NAME has links to other files: not installed"; rm -rf "$tmp"; return 1; fi
+    mkdir -p .claude/skills && cp -R "$tmp/r/$K_PATH" "$d" && cp "$tmp/r/$l" "$d/LICENSE.txt" && printf 'From https://github.com/%s, folder %s, commit %s.\n' "$K_REPO" "$K_PATH" "$K_SHA" > "$d/SOURCE"
+    rm -rf "$tmp"; say "skill $K_NAME: added to .claude/skills/ (by $K_REPO, $(grep -m1 '[A-Za-z]' "$d/LICENSE.txt" | sed 's/^ *//' | cut -c1-40); $(($(wc -c < "$d/SKILL.md") / 4000 + 1))k tokens, only when it is used)"
+  else rm -rf "$tmp"; warn "skill $K_NAME was not installed ($CONF_DIR/tools.log). Try again with: cfo tools"; return 1; fi
+}
+skills_missing() { for x in $SKILLS; do skill_spec "$x"; [ -e ".claude/skills/$K_NAME" ] || printf '%s ' "$x"; done; }
+SKILL_USAGE='usage: cfo skill [add OWNER/REPO[@COMMIT] FOLDER]'
+cmd_skills() {   # cfo skill — the skills this project has; add one made by others
+  ensure_git; project_tools
+  case "${1:-}" in
+    '') for d in .claude/skills/*/; do [ -f "$d/SKILL.md" ] && printf '  %-24s %s\n' "$(basename "$d")" "$(cat "$d/SOURCE" 2>/dev/null || echo "of this project")"; done; true ;;
+    add) repo=${2:?$SKILL_USAGE}; path=${3:?$SKILL_USAGE}
+      case "$repo" in *@*) ;; *) sha=$(git_quiet ls-remote "https://github.com/$repo" HEAD 2>/dev/null | cut -f1); [ -n "$sha" ] || die "cannot read github.com/$repo"; repo="$repo@$sha" ;; esac
+      spec="$repo:${path%/}"; skill_spec "$spec"; [ ! -e ".claude/skills/$K_NAME" ] || die "this project already has a skill '$K_NAME'"
+      install_skill "$spec" || exit 1; set_conf .codefo/config SKILLS "${SKILLS:+$SKILLS }$spec"
+      say "read .claude/skills/$K_NAME/SKILL.md before you use it: it is instructions by somebody else. Then commit .claude/skills and .codefo/config" ;;
+    *) die "$SKILL_USAGE" ;; esac
+}
 cmd_tools() {   # cfo tools — install what TOOLS names and is missing here; always ends well, since a project works without them
   ensure_git; project_tools; mkdir -p "$CONF_DIR"
-  for t in $(tools_missing); do install_$t; done
+  for t in $(tools_missing); do case "$t" in ponytail) install_plugin ponytail "$PONYTAIL_REPO" ;; frontend-design) install_plugin frontend-design "$DESIGN_REPO" ;; graphify) install_graphify ;; esac; done
+  for x in $(skills_missing); do install_skill "$x"; done
   tools_show
   if ( map_fresh ) && [ -n "$(git status --porcelain -- graphify-out)" ]; then say "map: graphify-out/ is up to date; commit it with your next change"; fi
 }
@@ -593,7 +631,7 @@ template_path() {   # template_path NAME — its folder
   for d in "$TEMPLATE_DIR/$1" "$CFO_HOME/templates/projects/$1"; do [ -f "$d/template.conf" ] && { printf '%s' "$d"; return 0; }; done
   die "no template '$1' (cfo templates lists them)"
 }
-template_get() { ( TITLE=""; TEST=""; SETUP=":"; NEEDS=""; IGNORE=""; QUESTIONS=""; INCLUDE=""; BADGES=""; . "$1/template.conf"; eval "printf '%s' \"\$$2\"" ); }   # template_get DIR KEY
+template_get() { ( TITLE=""; TEST=""; SETUP=":"; NEEDS=""; IGNORE=""; QUESTIONS=""; INCLUDE=""; BADGES=""; TOOLS=""; SKILLS=""; . "$1/template.conf"; eval "printf '%s' \"\$$2\"" ); }   # template_get DIR KEY
 template_dirs() {   # template_dirs DIR — the template's folder, then the shared parts it includes; the first one that has a file wins
   printf '%s\n' "$1"
   for part in $(template_get "$1" INCLUDE); do valid_id name "$part"; [ -d "$CFO_HOME/templates/parts/$part" ] || die "no part '$part' (INCLUDE in $1/template.conf)"
@@ -670,8 +708,8 @@ lang_ask() {   # sets DOC_LANG and CODE_LANG
 DOC_LANG=""; CODE_LANG=""
 # ---- every README has a header with the project's badges, and a footer. The badges come from NEEDS and BADGES, so nobody writes them.
 badges() {   # badges NEEDS BADGES — an image for each, "python3 3.9, node 20" and "React 19, Raspberry Pi"
-  { printf '%s\n' "$1" | tr ',' '\n' | awk 'BEGIN { split("python3 Python node Node.js cmake CMake cargo Rust c++ C++ go Go java Java", n, " "); for (i = 1; i < 13; i += 2) name[n[i]] = n[i + 1] }
-      $1 in name { print name[$1] "|" ($1 == "c++" ? "compiler " : "") $2 "+" }'
+  { printf '%s\n' "$1" | tr ',' '\n' | awk 'BEGIN { split("python3 Python node Node.js cmake CMake cargo Rust c++ C++ go Go java Java dotnet .NET cc C pio PlatformIO", n, " "); for (i = 1; i < 19; i += 2) name[n[i]] = n[i + 1] }
+      $1 in name { print name[$1] "|" ($1 == "c++" || $1 == "cc" ? "compiler " : "") $2 "+" }'
     printf '%s\n' "$2" | tr ',' '\n' | sed 's/^ *//;s/ *$//;/^$/d' | awk '{ v = $NF; if (NF > 1 && v ~ /[0-9]/) { sub(/ [^ ]*$/, ""); print $0 "|" v } else print $0 "|" }'
     echo 'status|in development'
   } | awk -F '|' '{ alt = $1 ($2 != "" ? " " $2 : ""); m = $1; v = $2
@@ -714,9 +752,9 @@ template_apply() {   # template_apply NAME PROJECT — the starter files, the do
 }
 install_hint() {   # install_hint PROGRAM MANAGER — how to get it there
   case "$1/$2" in
-    c++/brew|c++/macos) echo "xcode-select --install"; return ;; cargo/*) echo "https://rustup.rs, or $2 install $([ "$2" = brew ] && echo rust || echo cargo)"; return ;;
+    c++/brew|c++/macos|cc/brew|cc/macos) echo "xcode-select --install"; return ;; cargo/*) echo "https://rustup.rs, or $2 install $([ "$2" = brew ] && echo rust || echo cargo)"; return ;;
     */macos) echo "install Homebrew (https://brew.sh), then brew install $1" | sed 's/python3$/python/'; return ;; */) echo "install $1 there"; return ;;
-    python3/brew) set -- python brew ;; npm/brew) set -- node brew ;; c++/apt) set -- g++ apt ;; c++/dnf) set -- gcc-c++ dnf ;; node/dnf|node/apt) echo "https://nodejs.org (the one of $2 is often old)"; return ;; esac
+    python3/brew) set -- python brew ;; npm/brew) set -- node brew ;; c++/apt) set -- g++ apt ;; c++/dnf) set -- gcc-c++ dnf ;; cc/*) set -- gcc "$2" ;; dotnet/apt|dotnet/dnf) echo "https://dotnet.microsoft.com/download"; return ;; node/dnf|node/apt) echo "https://nodejs.org (the one of $2 is often old)"; return ;; esac
   if [ "$2" = brew ]; then echo "brew install $1"; else echo "sudo $2 install $1"; fi
 }
 MANAGER='for m in brew apt dnf; do command -v $m >/dev/null 2>&1 && { echo $m; exit; }; done; [ "$(uname -s)" != Darwin ] || echo macos'
@@ -818,7 +856,7 @@ for r in json.load(sys.stdin)["items"]:
   [ -n "$found" ] || { say "nothing found for: $query (fewer words, in English?)"; return 1; }
   printf '%s\n' "$found" | tr -d '\000-\010\013-\037\177' | awk -F '\t' '
     { l = $3; use = (l ~ /^(MIT|BSD|Apache|ISC|Zlib|Unlicense|0BSD|CC0|BSL)/) ? "" : (l ~ /GPL|MPL|EPL|EUPL/) ? " (copyleft)" : (l == "NOASSERTION") ? " (not a standard text: read it)" : " (ask before copying)"
-      printf "%-40s %6s stars  last %s%s  %s%s\n    %s\n", $1, $2, $4, ($5 == "true" ? " ARCHIVED" : ""), (l == "NOASSERTION" ? "own licence" : l), use, substr($6, 1, 110) }'
+      printf "%-40s %6s stars  last %s%s  %s%s\n    %s\n", $1, $2, $4, ($5 == "true" ? " ARCHIVED" : ""), (l == "NOASSERTION" ? "own licence" : l), use, substr($6, 1, 110) }' | if command -v iconv >/dev/null 2>&1; then iconv -c -f UTF-8 -t UTF-8; else cat; fi
   say "read one: cfo find --get OWNER/REPO"
 }
 find_get() {   # find_get REPO — a shallow copy in CodeFO's folder, and the few lines needed to decide
@@ -893,10 +931,12 @@ cmd_init() {
     say "wrote AGENTS.md (fill in the project part)"; fi
   [ $fresh = 0 ] || grep -q '^- Languages: ' AGENTS.md || printf -- '- Languages: code, comments, tests and commits in %s; the README and `docs/` in %s. Texts a task gives are used exactly.\n' "$CODE_LANG" "$DOC_LANG" >> AGENTS.md
   [ -f .codefo/tasks/TEMPLATE.md ] || cp "$CFO_HOME/templates/task.md" .codefo/tasks/TEMPLATE.md
+  [ $fresh = 0 ] || [ -z "$template" ] || [ -z "$(template_get "$dir" TOOLS)" ] || set_conf .codefo/config TOOLS "$TOOLS_DEFAULT $(template_get "$dir" TOOLS)"
+  [ $fresh = 0 ] || [ -z "$template" ] || [ -z "$(template_get "$dir" SKILLS)" ] || set_conf .codefo/config SKILLS "$(template_get "$dir" SKILLS)"
   [ "$NO_TOOLS" = 0 ] || set_conf .codefo/config TOOLS ""
   project_tools
   if [ -n "$(tools_missing)" ]; then
-    if yesno "Add Ponytail (less code) and Graphify (a map of the code) here? They save the captain's tokens" y; then ( cmd_tools ); else set_conf .codefo/config TOOLS ""; fi
+    if yesno "Add what saves the captain's tokens here: $(tools_missing)(Ponytail: less code; Graphify: a map of it; frontend-design: good screens at the first try)?" y; then ( cmd_tools ); else set_conf .codefo/config TOOLS ""; fi
   else ( map_fresh ); fi
   if [ $fresh = 1 ] || [ -n "$remote$github" ]; then git_remote "$remote" "$github" "$name"; git_access; fi
   up=""
@@ -938,6 +978,7 @@ init_commit() {   # commit CodeFO's files, and only those, on MAIN; 1 when they 
   [ "$YES" = 1 ] || interactive || return 1
   b=$(sed -n "s/^MAIN='*\([A-Za-z0-9._/-]*\).*/\1/p" .codefo/config | tail -1)
   set -- .codefo AGENTS.md; [ ! -f graphify-out/graph.json ] || git check-ignore -q graphify-out/graph.json || set -- "$@" graphify-out
+  for f in .claude/skills/*/SOURCE; do [ ! -f "$f" ] || set -- "$@" "$(dirname "$f")"; done
   [ -n "$(git status --porcelain -- "$@")" ] || return 0
   [ "$(git symbolic-ref -q --short HEAD)" = "$b" ] || { say "you are not on $b: commit .codefo/ and AGENTS.md there"; return 1; }
   yesno "Commit CodeFO's files ($*; nothing else)?" y || return 1
@@ -1931,7 +1972,7 @@ New:      init --template NAME [--about TEXT] [--set KEY=VALUE]... [--lang LANGU
           in an empty folder: starter, documents, first tasks. --github is private
           templates [show NAME | copy NAME NEW]   what a project can start from | git [--remote URL | --github]   can you push to its remote?
 Project:  init [name] [--yes] [--test CMD] [--main BRANCH] [--lanes L] [--no-tools] | tools | sync | gate [--use make|cmake|npm|cargo|pytest] | use [SETUP] | setups new NAME [--servers 'a b'] [--lanes L] [--farm 'a b']
-Reuse:    find [--lang L] [-n N] WORDS... | find --get OWNER/REPO   what already exists on GitHub, with its licence, in a line each
+Reuse:    find [--lang L] [-n N] WORDS... | find --get OWNER/REPO | skill [add OWNER/REPO FOLDER]   what already exists on GitHub, with its licence, in a line each
 Code:     map def|callers|callees|outline|importers|tests|chain|explain|path|query ...   look code up instead of reading files
 Plan:     plan   free slots, each lane's record, the tasks ready to run
 Crew:     crew [TASK]   who is best for a task and why | rate TASK good|fixed|bad [NOTE]   your verdict, which the ranking learns from
@@ -1965,6 +2006,7 @@ case "${1:-help}" in
   git) shift; cmd_git "$@" ;;
   find) shift; cmd_find "$@" ;;
   tools) cmd_tools ;;
+  skill) shift; cmd_skills "$@" ;;
   map) shift; cmd_map "$@" ;;
   sync) cmd_sync ;;
   use) shift; cmd_use "$@" ;;

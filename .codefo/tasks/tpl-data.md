@@ -13,6 +13,9 @@ Nothing may depend on one server or system: it has to run on macOS and on any Li
 **Rule.** `cfo init --template data` gives a data project in Python with pandas: raw files stay as they came, each step is a function with tests, and
 one command makes the report again from the raw data.
 
+`README.md` starts with `# @NAME@` and `@ABOUT@`, as in the pattern: CodeFO puts its header, badges and footer. `BADGES='...'` in `template.conf` names the main libraries that
+`NEEDS` does not have, such as `FastAPI, SQLite 3`; no badge for Python, C++ or CMake versions already in `NEEDS`.
+
 **Files**, all in `templates/projects/data/`:
 - `template.conf`: `TITLE='Data analysis: Python and pandas, from raw files to a report'`, `TEST='sh check.sh'`, `NEEDS='python3 3.9'`, `INCLUDE='pycheck notebooks'`, `NETWORK=1` with
   the comment `# Its tests download dependencies the first time.`, `IGNORE='data/raw/* !data/raw/README.md out/'`.

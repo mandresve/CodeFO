@@ -28,4 +28,7 @@ rule: spend your tokens on judgement and leave the typing to the crew.
 
 - Only you merge and push `main`. Read the whole diff and run the full tests before each merge.
 - When a decision, command or folder changes, update `docs/BRIEF.md` or `AGENTS.md` in the same commit.
+- Before writing something general (a driver, a parser, an algorithm), `cfo find WORDS` says in a few lines what exists and its licence. Show the user what you want
+  to use; cite its commit.
+- A skill made by others never adds text, citations or authors to the user's documents without a yes.
 - No passwords, tokens or personal data in the repository.
