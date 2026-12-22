@@ -1,0 +1,6 @@
+- Python 3.9 or newer, the dependencies of `requirements.txt`. A new dependency needs the captain's yes.
+- Run: `.venv/bin/python -m uvicorn app.main:app --reload`. Tests: `sh check.sh`; one file: `sh check.sh tests/test_health.py`.
+- `app/main.py`: builds the app and nothing else. `app/<resource>.py`: a router, one file per resource. `tests/test_<resource>.py`.
+- A new resource: a `router` in its file, included in `create_app`. Copy `app/items.py`.
+- SQL only in `app/store.py`, always with `?`. Errors are `{"error": {"code": "...", "message": "..."}}` as in `app/errors.py`.
+- Tests use `client`, never a real database.
