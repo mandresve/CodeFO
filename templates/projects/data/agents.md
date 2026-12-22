@@ -1,0 +1,6 @@
+- Python 3.9 or newer, pandas for the tables. A new dependency needs the captain's yes.
+- Run: `.venv/bin/python -m app`. Tests: `sh check.sh`; one file: `sh check.sh tests/test_load.py`.
+- `app/load.py` and `app/report.py`: the only files that touch files. `app/<module>.py`: one step, a pure function: a DataFrame in, a new DataFrame out, the input is never changed. `tests/test_<module>.py`.
+- A new step: one file with its function and its tests. Copy `clean`.
+- Something wrong with the data raises `DataError` with a message that names the file. Exit codes: 0 fine, 1 `DataError`, 2 wrong arguments.
+- Tests use small tables written in the test, never real data. Real data never goes into git, tasks or reports.
