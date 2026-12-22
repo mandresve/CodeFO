@@ -1112,7 +1112,7 @@ init_commit() {   # commit CodeFO's files, and only those, on MAIN; 1 when they 
 # ---- the server's own model: CodeFO suggests the one of its reference server (server/llm/reference.conf) to a server like it, sets it up
 # there in the background and proves that it works. That is for the first time: afterwards cfo only looks whether it answers.
 MODEL_NAME=$(sed -n 's/^REF_NAME="\(.*\)"$/\1/p' "$CFO_HOME/server/llm/reference.conf"); MODEL_ALIAS=$(sed -n 's/^REF_ALIAS="\(.*\)"$/\1/p' "$CFO_HOME/server/llm/reference.conf")
-NO_MODEL=0
+NO_MODEL=${CFO_NO_MODEL:-0}   # 1: never offer nor test a model by itself (--no-model; the tests)
 model_check() { cat "$CFO_HOME/server/llm/reference.conf" "$CFO_HOME/server/llm/setup.sh" | rsh_in "sh -s check" 2>/dev/null; }   # "fits GPU NAME" or "no REASON"; it installs nothing
 model_state() { rsh "[ ! -x $REMOTE_ROOT/llm/setup.sh ] || $REMOTE_ROOT/llm/setup.sh state" 2>/dev/null; }
 model_lane() {   # a lane for the current server's model, driven by OpenCode, unless a local lane covers this server

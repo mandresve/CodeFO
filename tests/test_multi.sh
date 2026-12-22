@@ -8,7 +8,7 @@ CFO_HOME=$(cd "$(dirname "$0")/.." && pwd)
 CFO="$CFO_HOME/bin/cfo"
 T=$(mktemp -d "${TMPDIR:-/tmp}/cfo-multi.XXXXXX")
 trap 'rm -rf "$T"' EXIT
-unset LC_ALL LC_MESSAGES LANG
+unset LC_ALL LC_MESSAGES LANG; export CFO_NO_MODEL=1   # a real GPU and its model are not for the tests
 export HOME="$T/home" CODEFO_CONFIG_DIR="$T/home/.config/codefo" GIT_CONFIG_NOSYSTEM=1
 export CFO_TOOLS=''   # Ponytail and Graphify have their own tests: test_tools.sh
 mkdir -p "$HOME/bin"

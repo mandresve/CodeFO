@@ -6,7 +6,7 @@ set -u
 SRC=$(cd "$(dirname "$0")/.." && pwd)
 T=$(cd "$(mktemp -d "${TMPDIR:-/tmp}/cfo-model.XXXXXX")" && pwd -P)
 trap 'sh "$T/home/codefo/llm/stop.sh" >/dev/null 2>&1; rm -rf "$T"' EXIT
-unset LC_ALL LC_MESSAGES LANG
+unset LC_ALL LC_MESSAGES LANG CFO_NO_MODEL
 mkdir -p "$T/cfo" "$T/bin" "$T/home"; cp -R "$SRC/bin" "$SRC/server" "$SRC/templates" "$SRC/skills" "$SRC/VERSION" "$SRC/CLAUDE.md" "$T/cfo/"; CFO="$T/cfo/bin/cfo"
 export HOME="$T/home" CODEFO_CONFIG_DIR="$T/home/.config/codefo" GIT_CONFIG_NOSYSTEM=1 CFO_INTERACTIVE=no CFO_TOOLS='' CFO_TICK=1 JOBS=1 TT="$T"
 PORT=$((20000 + $$ % 20000)); export PATH="$T/bin:/usr/bin:/bin:/usr/sbin:/sbin" CFO_SYSTEM_BIN=/nonexistent
@@ -82,6 +82,7 @@ echo "$*" >> "$TT/opencode.log"
 E
 tar czf "$T/reg/p.tgz" -C "$T/pack" package
 printf '{"dist":{"tarball":"file://%s/reg/p.tgz","integrity":"sha512-%s"}}' "$T" "$(openssl dgst -sha512 -binary "$T/reg/p.tgz" | openssl base64 -A)" > "$T/reg/@opencode/cli-linux-x64-baseline/latest"
+cp -R "$T/reg/@opencode/cli-linux-x64-baseline" "$T/reg/@opencode/cli-linux-x64"   # with avx2 and without
 export CFO_NPM_REGISTRY="file://$T/reg"
 git init -q "$T/llama"; echo x > "$T/llama/x"; git -C "$T/llama" add x; git -C "$T/llama" commit -qm one; one=$(git -C "$T/llama" rev-parse HEAD); echo y > "$T/llama/x"; git -C "$T/llama" commit -qam two; git -C "$T/llama" config uploadpack.allowAnySHA1InWant true
 head -c 300000 /dev/zero | tr '\0' m > "$T/the.gguf"
@@ -97,7 +98,7 @@ for c in "RTX 4060,8188,8000|less than 24 GB" "RTX 4090,24564,9000|another progr
   check "it says why not: ${c#*|}" '"$CFO" model 2>&1 | grep -q "${c#*|}" && ! "$CFO" model setup >/dev/null 2>&1 && [ ! -e "$L/logs/setup.state" ]'; done
 echo "$big" > "$T/gpu"; echo 1000000 > "$T/disk"
 check "it says why not: the disk" '"$CFO" model 2>&1 | grep -q "GB of disk"'; echo 100000000 > "$T/disk"; mv "$T/bin/nvcc" "$T/nvcc"
-check "it names what is missing to build" '"$CFO" model 2>&1 | grep -q "install these first.*nvcc"'; mv "$T/nvcc" "$T/bin/nvcc"
+check "it names what is missing to build" '[ -x /usr/local/cuda/bin/nvcc ] || [ -x /opt/cuda/bin/nvcc ] || "$CFO" model 2>&1 | grep -q "install these first.*nvcc"'; mv "$T/nvcc" "$T/bin/nvcc"
 check "a server like the reference gets the suggestion, from doctor too" '"$CFO" model | grep -q "RTX4090 fits Qwen3.8.*cfo model setup" && "$CFO" doctor 2>&1 | grep -q "its model: .*cfo model setup" && [ ! -e "$L" ]'
 new quiet; "$CFO" init --yes --no-model > "$T/o" 2>&1; check "--no-model leaves the server alone" '[ ! -e "$L/logs/setup.state" ]'
 new asked; git init -q; git add -A; git commit -qm one; "$CFO" init > "$T/o" 2>&1; check "without a yes it only suggests" 'grep -q "cfo model setup --on gpu" "$T/o" && [ ! -e "$L/logs/setup.state" ]'

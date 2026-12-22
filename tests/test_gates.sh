@@ -8,7 +8,7 @@ CFO="$CFO_HOME/bin/cfo"
 T=$(cd "$(mktemp -d "${TMPDIR:-/tmp}/cfo-gates.XXXXXX")" && pwd -P)
 trap 'rm -rf "$T"' EXIT
 REAL_PATH=$PATH; REAL_HOME=$HOME
-unset LC_ALL LC_MESSAGES LANG
+unset LC_ALL LC_MESSAGES LANG; export CFO_NO_MODEL=1   # a real GPU and its model are not for the tests
 export HOME="$T/home" CODEFO_CONFIG_DIR="$T/home/.config/codefo" GIT_CONFIG_NOSYSTEM=1 CFO_INTERACTIVE=no CFO_TOOLS=''
 export PATH="$T/bin:/usr/bin:/bin:/usr/sbin:/sbin" CFO_SYSTEM_BIN=/nonexistent WORK="$T/work" JOBS=2
 unset XDG_CACHE_HOME
