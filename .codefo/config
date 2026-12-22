@@ -10,6 +10,6 @@ TEST='CFO_TEST_NETWORK=1 sh tests/test_templates.sh && sh tests/test_cfo.sh'
 # The gate the agent must pass ("GATE: PASS" on its last line). The default checks the branch and protected paths, then runs TEST.
 GATE='sh .codefo/gate.sh'
 # Paths an agent must never change (an extended regex on repo-relative paths).
-PROTECTED='^(AGENTS\.md|CLAUDE\.md|\.codefo/|\.github/)'
+PROTECTED='^(docs/DNA\.md|AGENTS\.md|CLAUDE\.md|\.codefo/|\.github/)'
 # Files the agent reads first, in order (space-separated), before its task file.
 CONTEXT_FILES='AGENTS.md'
