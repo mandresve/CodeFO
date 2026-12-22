@@ -9,6 +9,7 @@ CFO="$CFO_HOME/bin/cfo"
 T=$(cd "$(mktemp -d "${TMPDIR:-/tmp}/cfo-templates.XXXXXX")" && pwd -P)
 trap 'rm -rf "$T"' EXIT
 REAL_PATH=$PATH; REAL_HOME=$HOME
+unset LC_ALL LC_MESSAGES LANG
 export HOME="$T/home" CODEFO_CONFIG_DIR="$T/home/.config/codefo" GIT_CONFIG_NOSYSTEM=1 CFO_INTERACTIVE=no CFO_TOOLS=''
 export PATH="$T/bin:/usr/bin:/bin:/usr/sbin:/sbin" CFO_SYSTEM_BIN=/nonexistent
 mkdir -p "$HOME" "$T/bin"; git config --global user.name tester; git config --global user.email tester@example.invalid
@@ -43,6 +44,16 @@ git mv .codefo/tasks/done/base-settings.md .codefo/tasks/; git commit -qm back
 check "plan sees the first tasks and their order" '"$CFO" plan >"$T/o" 2>/dev/null; grep "^  base-commands" "$T/o" | grep -q "waits for base-store base-settings" && grep -q "next: cfo queue base-settings base-store" "$T/o"'
 "$CFO" server rm here >/dev/null
 
+# ---- the README and the languages ----
+check "the README has a header with its badges, its text and a footer" 'head -1 README.md | grep -q "<h1 align=.center.>Mi-Tienda" && grep -q "badge/Python-3.9%2B-1f6feb" README.md && grep -q "python3 -m app info" README.md && tail -3 README.md | grep -q "Made by <b>tester</b> · Built with" && [ "$(grep -c "Lleva la cuenta" README.md)" = 1 ]'
+check "in English there is nothing to translate" '[ ! -e .codefo/tasks/base-language.md ] && grep -q "^DOC_LANG=.English.$" .codefo/config'
+new hola; "$CFO" init --yes --template cli --lang es --about "Caña <b> & más" >/dev/null 2>&1
+check "in another language the crew gets the translation as a task, and code stays in English" 'grep -q "in Spanish" .codefo/tasks/base-language.md && grep -q "stay in English" .codefo/tasks/base-language.md && grep -q "commits in English; the README and .docs/. in Spanish" AGENTS.md && grep -q "in Spanish" CLAUDE.md'
+check "text goes into the header as text" 'grep -q "Caña &lt;b&gt; &amp; más" README.md'
+new idioma; LANG=es_CO.UTF-8 "$CFO" init --yes >/dev/null 2>&1
+check "without --lang it is the one of the machine" 'grep -q "^DOC_LANG=.Spanish.$" .codefo/config && grep -q "^CODE_LANG=.English.$" .codefo/config'
+new raro; check "a language must have a name" '! "$CFO" init --yes --lang "x;y" >/dev/null 2>&1 && [ ! -e .git ]'
+
 # ---- what is refused, before anything changes ----
 new bad
 check "an unknown template" '! "$CFO" init --yes --template nope >/dev/null 2>&1 && [ ! -e .git ]'
@@ -63,7 +74,7 @@ check "the files that were there stay" '[ "$(cat README.md)" = mine ] && [ -f ap
 # ---- a person answering ----
 new person
 n=$("$CFO" templates | grep -n "^  cli " | cut -d: -f1)
-check "a person chooses by number, is asked again after a bad word, and gets the project" 'printf "%s\n" y n 99 "$n" "Keeps orders" "" "add; list" "" "Two Words" order "" | { cat; yes ""; } | CFO_INTERACTIVE=yes "$CFO" init >"$T/o" 2>&1; grep -q "answer a number from 1" "$T/o" && grep -q "must be one word" "$T/o" && grep -q "Keeps orders" docs/BRIEF.md && grep -q "each order is" .codefo/tasks/base-store.md'
+check "a person chooses by number, is asked again after a bad word, and gets the project" 'printf "%s\n" y n 99 "$n" es "Keeps orders" "" "add; list" "" "Two Words" order "" | { cat; yes ""; } | CFO_INTERACTIVE=yes "$CFO" init >"$T/o" 2>&1; grep -q "answer a number from 1" "$T/o" && grep -q "must be one word" "$T/o" && grep -q "Keeps orders" docs/BRIEF.md && grep -q "each order is" .codefo/tasks/base-store.md'
 new enter
 check "Enter all the way gives the documents without code" 'yes "" | CFO_INTERACTIVE=yes "$CFO" init >/dev/null 2>&1; [ -f docs/BRIEF.md ] && [ -f CLAUDE.md ] && [ ! -e app ] && grep -q "no tests yet" .codefo/config && [ -z "$(git status --porcelain)" ]'
 
@@ -115,6 +126,21 @@ new nogh; git init -q; git commit -q --allow-empty -m x
 check "--github without gh says what is missing" '! "$CFO" git --github >"$T/o" 2>&1 && grep -q "cli.github.com" "$T/o"'
 printf '#!/bin/sh\necho "$*" >> "%s/gh.log"\n[ "$1" != repo ] || git remote add origin "%s/remote2.git"\n' "$T" "$T" > "$T/bin/gh"; chmod +x "$T/bin/gh"; git init -q --bare "$T/remote2.git"
 check "--github makes a private repository and pushes nothing" '"$CFO" git --github | grep -q "you can push" && grep -qx "repo create nogh --private --source . --remote origin" "$T/gh.log" && [ -z "$(git -C "$T/remote2.git" for-each-ref)" ]'
+new public; "$CFO" init --yes --template cli --public >/dev/null 2>&1
+check "public only when it is asked by name" 'grep -qx "repo create public --public --source . --remote origin" "$T/gh.log"'
+cat > "$T/bin/gh" <<'E2'
+#!/bin/sh
+[ "$1" = api ] || exit 0
+echo "$*" > "$HOME/gh.api"; [ ! -f "$HOME/nothing" ] || exit 0
+printf 'a/good\t120\tMIT\t2026-01-02\tfalse\tFilters \033[31mfor\033[0m EEG\nb/viral\t9\tGPL-3.0\t2020-01-02\ttrue\t\nc/closed\t3\tnone\t2021-01-02\tfalse\tx\n'
+E2
+"$CFO" find --lang python -n 3 eeg filter > "$T/o"
+check "find searches with the words and the language" 'grep -q "q=eeg filter language:python -f per_page=3" "$HOME/gh.api"'
+check "and says licence, age and what is archived, without control characters" 'grep "^a/good" "$T/o" | grep -q "120 stars  last 2026-01-02  MIT$" && grep "^b/viral" "$T/o" | grep -q "ARCHIVED  GPL-3.0 (copyleft)" && grep "^c/closed" "$T/o" | grep -q "ask before copying" && ! LC_ALL=C grep -q "$(printf "\033")" "$T/o"'
+check "nothing found is said" 'touch "$HOME/nothing"; ! "$CFO" find zzz >"$T/o" && grep -q "nothing found" "$T/o"'
+check "find --get takes only repositories" 'for u in "ext::sh -c x" "--upload-pack=x" "file:///etc" "a/b/c" "../x"; do ! "$CFO" find --get "$u" >/dev/null 2>&1 || exit 1; done; [ -z "$(ls -A "$CODEFO_CONFIG_DIR/refs" 2>/dev/null)" ]'
+git -C "$T/House.App" config --global url."$T/House.App".insteadOf https://github.com/a/house
+check "find --get keeps a copy outside the project, with the commit and the licence" '"$CFO" find --get a/house >"$T/o" && [ -f "$CODEFO_CONFIG_DIR/refs/a_house/CLAUDE.md" ] && grep -q "@ $(git -C "$T/House.App" rev-parse --short=12 HEAD)" "$T/o" && grep -q "licence: none" "$T/o" && [ -z "$(git status --porcelain)" ]'
 new asked; : > "$T/gh.log"
 check "Enter never creates a repository" 'yes "" | CFO_INTERACTIVE=yes "$CFO" init >/dev/null 2>&1; ! grep -q "repo create" "$T/gh.log"'
 fi
@@ -127,10 +153,12 @@ for t in $names; do
   check "$t: starts and commits everything" '[ -f docs/BRIEF.md ] && [ -z "$(git status --porcelain)" ]'
   check "$t: no @KEY@ is left" '! grep -rnE "@[A-Z][A-Z0-9_]*@" . --exclude-dir=.git'
   for f in .codefo/tasks/base-*.md; do [ -f "$f" ] || continue; b=$(basename "$f" .md)
-    check "$t/$b: names itself, its size and its kind" 'head -1 "$f" | grep -q "^# Task .$b.: " && grep -qE "^Size: (small|medium)$" "$f" && grep -qE "^Kind: [a-z]+$" "$f"'
+    check "$t/$b: names itself, its size and its kind" 'head -1 "$f" | grep -q "^# Task .$b.: ..*" && grep -qE "^Size: (small|medium)$" "$f" && grep -qE "^Kind: [a-z]+$" "$f"'
     check "$t/$b: tests, limits and the gate are written out" 'grep -q "^\*\*Tests\.\*\*" "$f" && grep -q "^\*\*Out of scope\.\*\*" "$f" && grep -q "GATE: PASS" "$f"'
     for d in $(sed -n 's/^Depends on: //p' "$f"); do check "$t/$b: $d exists" '[ -f ".codefo/tasks/$d.md" ]'; done
   done
+  check "$t: what the captain reads each session and the crew each task is short" '[ $(wc -c < CLAUDE.md) -le 3600 ] && [ $(wc -c < AGENTS.md) -le 5000 ]'
+  check "$t: its README has the header, badges and the footer" 'grep -q "<h1 align" README.md && grep -q "img.shields.io" README.md && tail -3 README.md | grep -q "Built with"'
   [ "$t" != other ] || continue
   check "$t: has first tasks and tells the crew how to test" 'ls .codefo/tasks/base-*.md >/dev/null 2>&1 && grep -q "Tests\?: " AGENTS.md'
   if grep -q '^NETWORK=1' "$CFO_HOME/templates/projects/$t/template.conf" && [ "${CFO_TEST_NETWORK:-0}" != 1 ]; then echo "not run: the tests of $t (CFO_TEST_NETWORK=1)"; continue; fi

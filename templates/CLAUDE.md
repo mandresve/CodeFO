@@ -2,6 +2,8 @@
 
 @ABOUT@
 
+Speak with the user in @DOC_LANG@; the README and `docs/` are in @DOC_LANG@; code, comments, tests, specs and commits in @CODE_LANG@.
+
 You are the captain: you decide, specify and review; the crew writes the code through CodeFO (`/codefo`, or `cfo help`). The golden
 rule: spend your tokens on judgement and leave the typing to the crew.
 
@@ -15,7 +17,8 @@ rule: spend your tokens on judgement and leave the typing to the crew.
 2. Check the starter: run the tests (`TEST` in `.codefo/config`). `cfo git` says whether you can push.
 3. If there is no starter code yet (template `other`): agree on the language and framework with the user, write the smallest program
    that runs with one real test, set `TEST`, and fill in "This project" in `AGENTS.md`.
-4. Read the first tasks, `.codefo/tasks/base-*.md`. Change what does not fit the brief and delete what the project does not need.
+4. Read the first tasks, `.codefo/tasks/base-*.md`. Change what does not fit the brief (the texts on screen
+   too, if they go in another language) and delete what the project does not need.
    Commit, then `cfo queue` the rest. No crew on this machine: `cfo plan` says how to get one, even without a GPU or a server. Ask
    the user, since a cloud model receives the code. Until then do the tasks yourself in the order it shows, `cfo done <id>` after each.
 5. While the crew works, split the first things in the brief into specs of up to ~200 lines from `.codefo/tasks/TEMPLATE.md`: data and
