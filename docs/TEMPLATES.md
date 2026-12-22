@@ -15,7 +15,7 @@ cfo init --yes --template api --about 'Orders of a bakery' --set ITEM=order --se
 | Programs | `cli` (Python), `rust`, `cpp`, `c` |
 | Screens | `web` (React), `site` (plain HTML), `csharp` (desktop, Avalonia), `game` (C++ and raylib, serious games too) |
 | Services | `api` (FastAPI) |
-| Hardware | `firmware` (Arduino and STM32, PlatformIO), `hmi` (desktop panel by serial), `webhmi` (the same in the browser), `control` (PID, fuzzy, adaptive) |
+| Hardware | `firmware` (PlatformIO and the Arduino IDE: Arduino Mega, Uno, Nano, Leonardo, Micro and Uno R4; STM32F4 Nucleo, Black Pill and Discovery; Blue Pill; `--set BOARD=nucleo_f446re` chooses), `hmi` (desktop panel by serial), `webhmi` (the same in the browser), `control` (PID, fuzzy, adaptive) |
 | Science and AI | `ai` (scikit-learn), `data` (pandas), `research`, `signals` (biomedical, biomechanical), `openbci` |
 | Anything else | `other`: the documents and the way of working, without starter code |
 

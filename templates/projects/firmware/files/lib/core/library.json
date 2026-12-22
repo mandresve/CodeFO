@@ -1,7 +1,0 @@
-{
-  "name": "core",
-  "version": "0.1.0",
-  "description": "The logic of the firmware, without Arduino",
-  "platforms": "*",
-  "frameworks": "*"
-}

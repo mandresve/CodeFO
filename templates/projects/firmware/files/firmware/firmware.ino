@@ -1,8 +1,11 @@
-// The board: it only reads and writes pins and the serial port. The logic is in lib/core, where it is tested.
+// The board: it only reads and writes pins and the serial port. The logic is in src/core, where it is tested.
+// The Arduino IDE opens this file, and PlatformIO builds the same one.
 #include <Arduino.h>
-#include <checksum.h>
 #include <stdio.h>
 #include <string.h>
+
+#include "pins.h"
+#include "src/core/checksum.h"
 
 constexpr uint32_t kReadingPeriodMs = 100;
 
@@ -17,6 +20,8 @@ static void send(const char* body) {
 }
 
 void setup() {
+  pinMode(kOutputPin, OUTPUT);
+  digitalWrite(kOutputPin, LOW);
   Serial.begin(115200);
 }
 

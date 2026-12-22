@@ -1,5 +1,6 @@
 #!/bin/sh
-# The logic, tested on this computer. With `boards` it also builds the firmware of each board (the first time it downloads the compilers).
+# The logic, tested on this computer. With `board` it also builds the firmware for the board of this project, and with `boards` for every one of
+# platformio.ini. The first time it downloads the compilers.
 # PlatformIO is the one on the PATH, or it is installed here in .venv. Another Python: PYTHON=python3.12 sh check.sh
 set -e
 cd "$(dirname "$0")"
@@ -15,4 +16,7 @@ else
   fi
 fi
 "$pio" test -e native
-[ "${1:-}" != boards ] || "$pio" run -e uno -e bluepill -e nucleo_f446re
+case "${1:-}" in
+  board) "$pio" run ;;
+  boards) "$pio" run $(sed -n 's/^\[env:\(.*\)\]$/-e \1/p' platformio.ini | grep -v native) ;;
+esac

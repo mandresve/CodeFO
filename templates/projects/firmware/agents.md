@@ -1,6 +1,8 @@
-- C++ for microcontrollers: the compiler of the Uno has C++11 and no standard library. No exceptions, `new`, `malloc`, `std::`, `String` nor `float`. A new library needs the captain's yes.
-- Tests: `sh check.sh`; one suite: `pio test -e native -f test_checksum`. `sh check.sh boards` also builds for each board.
-- `lib/core/` is pure: no `Arduino.h`, pins nor clock; the time comes in as a parameter. `src/main.cpp` only reads and writes pins and the port, and calls it. A suite for each module: `test/test_<module>/`.
+- C++ for the board of `default_envs` in `platformio.ini`; its pins, timers and limits: `docs/BOARDS.md`. A pin goes in `firmware/pins.h` with a name, never as a number elsewhere. A new library needs the captain's yes.
+- The Arduino IDE and PlatformIO build the same files: the sketch includes `"src/core/checksum.h"`, a test `<core/checksum.h>`, and one of the core its neighbour as `"checksum.h"`. A new file needs no change anywhere.
+- It must build for all: C++11, no exceptions, `new`, `malloc`, `std::` nor `String`. `firmware/src/core/` uses fixed-width whole numbers, never `int` for something over 32767. `float` (never `double`) only in code that is just for STM32F4.
+- Tests: `sh check.sh`; one suite: `pio test -e native -f test_checksum`. `sh check.sh board` also builds for the board.
+- `firmware/src/core/` is pure: no `Arduino.h`, pins nor clock; the time comes in as a parameter. The sketch, `firmware/firmware.ino` and the files beside it, only reads and writes pins, timers and the port, and calls it. A suite for each module: `test/test_<module>/`.
 - Never `delay()`. Times are `uint32_t` in milliseconds, compared only as `uint32_t(now - then) >= period`, which stays right when the clock goes back to 0.
-- An interrupt only sets a flag or puts a byte in a queue. The output starts off, and goes off when the computer is silent (`docs/PROTOCOL.md`).
+- An interrupt only sets a flag, counts or puts a byte in a queue. The output starts off, and goes off when the computer is silent (`docs/PROTOCOL.md`).
 - Never upload to a board: a person does it, with the hardware in sight.

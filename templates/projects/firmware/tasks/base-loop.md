@@ -4,7 +4,7 @@ Size: medium
 Kind: code
 Depends on: base-protocol base-control
 
-**Context budget:** read `src/main.cpp`, `lib/core/src/protocol.h`, `lib/core/src/control.h` and `docs/PROTOCOL.md`, once each.
+**Context budget:** read `firmware/firmware.ino`, `firmware/pins.h`, `firmware/src/core/protocol.h`, `firmware/src/core/control.h` and `docs/PROTOCOL.md`, once each.
 
 **Rule.** `loop()` never waits. Each time around it:
 1. reads what `Serial.available()` has, at most 64 bytes, into the `LineReader`;
@@ -12,11 +12,11 @@ Depends on: base-protocol base-control
 3. calls `update(millis())` and writes the output to the pin with `analogWrite`, 0 to 255, rounded, only when it changed;
 4. each 100 ms sends `T` with the time and the output.
 
-**Code.** Only `src/main.cpp`. `constexpr uint8_t kOutputPin = 9` for the Uno and `PA8` for the STM32 (`#if defined(ARDUINO_ARCH_STM32)`). `setup()` puts the pin at 0 before anything else.
-A line is only sent when `Serial.availableForWrite()` has room for it; a reading that does not fit is left out, an answer is kept for the next time around.
+**Code.** Only `firmware/firmware.ino`. The pin is `kOutputPin` of `firmware/pins.h`; it stays at 0 until the first order.
+A line is only sent when `Serial.availableForWrite()` has room for it; a reading that does not fit is left out, an answer is kept for the next time around. On the Uno R4 WiFi (`#if defined(ARDUINO_UNOR4_WIFI)`) that function always says 0: there, lines are written at once.
 
-**Tests.** `sh check.sh boards` ends well: it builds for the three boards without warnings in `src/`. In the report: the flash and RAM that each one uses.
+**Tests.** `sh check.sh board` ends well, without warnings in `firmware/`; the captain runs `sh check.sh boards`. In the report: the flash and RAM that it uses.
 
-**Out of scope.** Uploading it, other pins, changes to `lib/core`.
+**Out of scope.** Uploading it, other pins, changes to `firmware/src/core/`.
 
 Done when the gate ends with `GATE: PASS`, the branch is pushed and the report is written.

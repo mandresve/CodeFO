@@ -54,6 +54,10 @@ new idioma; LANG=es_CO.UTF-8 "$CFO" init --yes >/dev/null 2>&1
 check "without --lang it is the one of the machine" 'grep -q "^DOC_LANG=.Spanish.$" .codefo/config && grep -q "^CODE_LANG=.English.$" .codefo/config'
 new raro; check "a language must have a name" '! "$CFO" init --yes --lang "x;y" >/dev/null 2>&1 && [ ! -e .git ]'
 
+F="$CFO_HOME/templates/projects/firmware"
+check "firmware asks for boards that it can build" '[ "$(sed -n "s/^\[env:\(.*\)\]\$/\1/p" "$F/files/platformio.ini" | grep -vx native | sort)" = "$(sed -n "s/^QUESTIONS=.*The board: \(.*\).\$/\1/p" "$F/template.conf" | sed "s/ or /, /" | tr -d " " | tr , "\n" | sort)" ]'
+mkdir "$T/board"; (cd "$T/board" && "$CFO" init --yes --template firmware --set BOARD=nucleo_f446re >/dev/null 2>&1)
+check "and builds for the chosen one" 'grep -qx "default_envs = nucleo_f446re" "$T/board/platformio.ini" && grep -q "this project, nucleo_f446re" "$T/board/README.md"'
 mkdir "$T/two-a" "$T/two-b"; (cd "$T/two-a" && "$CFO" init --yes --template cli >/dev/null 2>&1) & (cd "$T/two-b" && "$CFO" init --yes --template cpp >/dev/null 2>&1) & wait
 check "two at the same time do not mix" '[ -f "$T/two-a/app/cli.py" ] && [ -f "$T/two-b/CMakeLists.txt" ] && [ -f "$T/two-b/check.sh" ] && [ -z "$(git -C "$T/two-a" status --porcelain)$(git -C "$T/two-b" status --porcelain)" ] && ! ls "$CODEFO_CONFIG_DIR" | grep -q "^starter"'
 # ---- what is refused, before anything changes ----

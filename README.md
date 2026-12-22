@@ -117,7 +117,7 @@ cfo init          # what do you want to build? a few questions, and it is ready
 You get a project that already runs, in git, with real tests, a README, a brief with your answers, instructions for your AI captain and for the crew, and the
 **first tasks already specified**. The captain adapts them instead of writing them from nothing, and the crew starts at once. In Claude Code, just say what you want
 to build: `/codefo` asks what is missing, in your language, and does the rest. There are templates for web apps, sites, APIs, command-line and desktop programs, C, C++, C#,
-Rust, Arduino and STM32 firmware, control panels for hardware, control systems, AI, data, research, biomedical signals, OpenBCI and games; make your own from any of them. All the details: **[docs/TEMPLATES.md](docs/TEMPLATES.md)**.
+Rust, firmware for Arduino (Mega and family) and STM32F4, control panels for hardware, control systems, AI, data, research, biomedical signals, OpenBCI and games; make your own from any of them. All the details: **[docs/TEMPLATES.md](docs/TEMPLATES.md)**.
 
 **No server? No GPU?** Everything above works with one laptop: `cfo start --local` sets up a crew there, with a free model if you have no other.
 
