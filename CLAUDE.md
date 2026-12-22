@@ -24,7 +24,8 @@ change to CodeFO, serves this one.
 1. **Check:** `cfo doctor` and `cfo plan` (once per session). Nothing configured yet: ask the user where agents should
    run and who may write code, then run `cfo start --yes` with `--local`, `--server user@host` and `--crew '...'`, or have
    them run `cfo start` in a terminal. No git or no `.codefo/`: propose `cfo init --yes` and say what it does (a
-   repository, a .gitignore, a first commit, CodeFO's files); run it once they agree. Never ask for or store a password (the user runs `ssh-copy-id` once). With several servers,
+   repository, a .gitignore, a first commit, CodeFO's files); run it once they agree. An empty folder: start from a template, with the user's answers and language
+   (`skills/codefo/SKILL.md`, step 2; docs/TEMPLATES.md). Never ask for or store a password (the user runs `ssh-copy-id` once). With several servers,
    `cfo servers` shows them all and `cfo use` the project's active setup (docs/SERVERS.md).
 2. **Choose** the next tasks, plural: split the work so that independent parts fill every free slot ("Use every
    resource" below). Delegate bounded, mechanical work; keep the rest (table).
@@ -127,9 +128,11 @@ free slots, each lane's record, the farm's CPUs, the specs that are ready and th
 ## Commands
 
 `cfo help` lists them. The ones you use every task: `plan`, `crew`, `rate`, `run`, `queue`, `wait` (background), `status`, `fetch`, `merge`,
-`map`, `farm`, `servers`, `ledger` (history with durations: use it to size tasks and to tell the user what delegation costs).
+`map`, `farm`, `servers`, `ledger` (history with durations; `ledger report` adds it up: use it to size tasks and to tell the user what delegation costs). For a new project: `templates`, `init --template`,
+`git`, `find`, `skill`. A task you did yourself: `done`. To care for a project: `tidy`, `dna`.
 
 ## Working on CodeFO itself
 
-POSIX sh only (macOS and Linux), English everywhere. Every change keeps `sh tests/test_cfo.sh`, `test_start.sh`, `test_multi.sh` and `test_tools.sh` green; add a check
+POSIX sh only (macOS and Linux), English everywhere. Every change keeps `sh tests/test_cfo.sh`, `test_start.sh`, `test_multi.sh`, `test_tools.sh`, `test_gates.sh`,
+`test_tidy.sh` and `test_templates.sh` green (at most two at once: they time out on a busy machine); add a check
 there for new behaviour. Docs move with the code. Keep the CLI one file.

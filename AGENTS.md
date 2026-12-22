@@ -5,5 +5,5 @@ work. A change that makes the captain read, write or decide more on every task n
 
 Read `CLAUDE.md` ("Working on CodeFO itself") and `README.md`. POSIX sh only, English everywhere, keep
 the suites green (`sh tests/test_cfo.sh`, which also runs `test_multi.sh`,
-`test_start.sh` and `test_tools.sh`; never two of cfo and multi at once, they share ports) and add a check for any new behaviour. Never put credentials, hostnames of real
+`test_start.sh`, `test_tools.sh`, `test_gates.sh`, `test_tidy.sh` and `test_templates.sh`; never two of cfo and multi at once, they share ports) and add a check for any new behaviour. Never put credentials, hostnames of real
 servers or personal data in this repository.

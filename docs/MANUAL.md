@@ -156,6 +156,9 @@ After this, Claude Code knows CodeFO in every project. Say "use CodeFO for this"
 
 ## 4. Your first project
 
+Starting from an empty folder? `cfo init` asks what you want to build and gives you a project that runs, with its first tasks: [TEMPLATES.md](TEMPLATES.md).
+The rest of this section is for a project that has code.
+
 Any folder works. CodeFO stands on git (a branch per agent, the gate, the merge), so `cfo init` first puts that in order:
 
 | What it finds | What it does |
@@ -179,6 +182,7 @@ This creates:
 | File | Edit it to |
 |---|---|
 | `.codefo/config` | set `TEST` (how tests run on the server), `SETUP` (toolchain), `PROTECTED` (paths agents must not touch) |
+| `.codefo/check.sh` | only for Make, CMake, npm, cargo and pytest: the ready-made gate, which `TEST` runs. `cfo gate --use STACK` adds it to an older project |
 | `.codefo/gate.sh` | keep it as is, or replace it. Its contract: exit 0 and a last line of `GATE: PASS` |
 | `AGENTS.md` | fill in "This project": language, commands, layout, conventions, pitfalls. Keep it short |
 | `.codefo/tasks/TEMPLATE.md` | nothing: copy it for each task |
@@ -324,7 +328,23 @@ Register each server with `cfo server add <alias> user@host [--gpus N]`, then de
 `cfo setups new <name> --servers '...'` and `cfo use <name>`. Agents go where a slot is free, and sweeps are split
 over every server's CPUs. See [SERVERS.md](SERVERS.md).
 
-### 7.6 Another captain
+### 7.6 Keeping a project tidy
+What a project leaves behind costs space, and tokens each time somebody reads it. `cfo tidy` shows what it would do and changes nothing; `cfo tidy --yes` does it:
+
+| What | What happens |
+|---|---|
+| Specs of merged tasks | one line each in `.codefo/tasks/DONE.md`, with the command to see the whole text, which git keeps |
+| Folders made by builds, ignored by git and unused for 14 days | removed. `--deep`: also the recent ones, and dependencies (`node_modules`, `.venv`) |
+| On the servers: worktrees and branches of merged tasks, farm runs over 14 days old | removed. Reports stay |
+| Copies made by `cfo find --get`, over 30 days old | removed |
+| Documents that nothing links to, or very long | **never removed by the script:** it writes the task `tidy-docs`, the crew compacts them and you review the diff |
+
+It never touches work that is not merged, changes that are not committed, `.env`, data, or a folder with a repository inside.
+
+**The DNA.** `docs/DNA.md` says what the project is: what it does, for whom, its principles, what it never does and the decisions that hold. The crew cannot change it, `cfo tidy` leaves it as it is, and `cfo plan`
+warns when it is not the text you accepted (`cfo dna accept`). An older project gets one with `cfo dna`. To protect more files from `cfo tidy`, add a regex to `.codefo/config`: `DNA='^docs/method'`.
+
+### 7.7 Another captain
 `CLAUDE.md` is written for any AI agent. Codex and other agents can follow it as it is: point them at it. A human
 captain uses the same commands.
 
@@ -345,6 +365,9 @@ captain uses the same commands.
 | `FAILED, nothing delivered` | The agent ended without commits or a report, even if it said exit 0, and the automatic second try did too. Write a smaller or more exact spec, or do it yourself. `cfo log <task>` shows why |
 | `the provider's limit ran out` | A free or metered lane is out of quota and no other lane in `LANES` takes the task's size (or it was run with `--lane`): run it again later, or with another `--lane` |
 | `Graphify was not installed` | It needs Python 3.11.5 to 3.14, or `uv`, and a network. Install one (`brew install uv`) and run `cfo tools` |
+| `nobody to run agents yet` | This machine is enough: `cfo start --local`. Without a crew `cfo plan` still gives the order of the tasks, and `cfo done <task>` marks yours |
+| `git: cannot push to …` | The line says why: the key, the login, the address or the permission. Try again with `cfo git` |
+| `this machine has no X, and this template needs …` | Install it with the command it says. If it is in a place of its own, set `SETUP` in `.codefo/config` |
 | `cfo: command not found` | The link isn't on `PATH`. Run `ln -s <CodeFO>/bin/cfo ~/.local/bin/cfo` |
 
 ## 9. Uninstall

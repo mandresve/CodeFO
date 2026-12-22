@@ -24,8 +24,8 @@ new "Mi Tienda"
 out=$("$CFO" init --yes --template cli --about 'Lleva la cuenta: "caña" & $HOME \n @NAME@' --set ITEM=pedido --set 'FEATURES=Add one; List them ;; ' 2>&1); rc=$?
 check "init --template works with no server yet" '[ $rc -eq 0 ] && printf "%s" "$out" | grep -q "started from the .cli. template"'
 check "git, the starter and CodeFO, a commit each, and nothing left" '[ "$(subject)" = "Add CodeFO,Start from the cli template,First commit," ] && [ -z "$(git status --porcelain)" ]'
-check "the answers are in the brief, exactly as written" 'grep -qF "Lleva la cuenta: \"caña\" & \$HOME \\n @NAME@" docs/BRIEF.md && [ "$(grep -c "^- \[ \] " docs/BRIEF.md)" = 2 ] && grep -qx -- "- \[ \] List them" docs/BRIEF.md'
-check "what was not answered says so" 'grep -q "Who uses it.\*\* (not said yet)" docs/BRIEF.md'
+check "the answers are in the brief, exactly as written" 'grep -qF "Lleva la cuenta: \"caña\" & \$HOME \\n @NAME@" docs/DNA.md && [ "$(grep -c "^- \[ \] " docs/BRIEF.md)" = 2 ] && grep -qx -- "- \[ \] List them" docs/BRIEF.md'
+check "what was not answered says so" 'grep -q "Who it is for.\*\* (not said yet)" docs/DNA.md'
 check "the settings come from the template" 'grep -q "^TEST=.python3 -m unittest discover -s tests -q.$" .codefo/config && grep -q "^NAME=.Mi-Tienda.$" .codefo/config'
 check "AGENTS.md has the crew's rules and the project" 'grep -q "^## Hard limits" AGENTS.md && grep -q "Copy .info." AGENTS.md && ! grep -q "Fill in" AGENTS.md'
 check "CLAUDE.md is for this project" 'grep -q "^# CLAUDE.md: Mi-Tienda" CLAUDE.md'
@@ -74,7 +74,7 @@ check "the files that were there stay" '[ "$(cat README.md)" = mine ] && [ -f ap
 # ---- a person answering ----
 new person
 n=$("$CFO" templates | grep -n "^  cli " | cut -d: -f1)
-check "a person chooses by number, is asked again after a bad word, and gets the project" 'printf "%s\n" y n 99 "$n" es "Keeps orders" "" "add; list" "" "Two Words" order "" | { cat; yes ""; } | CFO_INTERACTIVE=yes "$CFO" init >"$T/o" 2>&1; grep -q "answer a number from 1" "$T/o" && grep -q "must be one word" "$T/o" && grep -q "Keeps orders" docs/BRIEF.md && grep -q "each order is" .codefo/tasks/base-store.md'
+check "a person chooses by number, is asked again after a bad word, and gets the project" 'printf "%s\n" y n 99 "$n" es "Keeps orders" "" "add; list" "" "Two Words" order "" | { cat; yes ""; } | CFO_INTERACTIVE=yes "$CFO" init >"$T/o" 2>&1; grep -q "answer a number from 1" "$T/o" && grep -q "must be one word" "$T/o" && grep -q "Keeps orders" docs/DNA.md && grep -q "each order is" .codefo/tasks/base-store.md'
 new enter
 check "Enter all the way gives the documents without code" 'yes "" | CFO_INTERACTIVE=yes "$CFO" init >/dev/null 2>&1; [ -f docs/BRIEF.md ] && [ -f CLAUDE.md ] && [ ! -e app ] && grep -q "no tests yet" .codefo/config && [ -z "$(git status --porcelain)" ]'
 

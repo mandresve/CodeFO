@@ -9,14 +9,15 @@
   <img src="https://img.shields.io/badge/macOS%20%C2%B7%20Linux-supported-2ea043?style=flat-square" alt="macOS and Linux">
   <img src="https://img.shields.io/badge/local%20LLM-llama.cpp%20%C2%B7%20Ollama%20%C2%B7%20LM%20Studio-b06bff?style=flat-square" alt="Local LLM">
   <img src="https://img.shields.io/badge/crew-Kilo%20%C2%B7%20Codex%20%C2%B7%20Claude%20Code-f0a020?style=flat-square" alt="Crew agents">
-  <img src="https://img.shields.io/badge/tests-107%20passing-2ea043?style=flat-square" alt="Tests">
-  <img src="https://img.shields.io/badge/version-0.4.3-555?style=flat-square" alt="Version">
+  <img src="https://img.shields.io/badge/tests-380%20passing-2ea043?style=flat-square" alt="Tests">
+  <img src="https://img.shields.io/badge/version-0.10.0-555?style=flat-square" alt="Version">
 </p>
 
 <p align="center">
   <a href="docs/MANUAL.md"><b>User manual</b></a> ·
   <a href="#-quick-start"><b>Quick start</b></a> ·
   <a href="CLAUDE.md">For AI agents</a> ·
+  <a href="docs/TEMPLATES.md">New projects</a> ·
   <a href="docs/TASKS.md">Writing tasks</a> ·
   <a href="docs/FARM.md">The CPU farm</a> ·
   <a href="docs/LESSONS.md">Lessons</a>
@@ -106,6 +107,21 @@ cfo merge add-search                         # review, run your full checks, com
 any code goes to a provider, and can be run again to add servers or crew. In another project, `cfo init` is enough:
 with no git it offers to set it up, leaving secrets and huge files out.
 
+### A new project, from an empty folder
+
+```sh
+mkdir my-panel && cd my-panel
+cfo init          # what do you want to build? a few questions, and it is ready
+```
+
+You get a project that already runs, in git, with real tests, a README, a brief with your answers, instructions for your AI captain and for the crew, and the
+**first tasks already specified**. The captain adapts them instead of writing them from nothing, and the crew starts at once. In Claude Code, just say what you want
+to build: `/codefo` asks what is missing, in your language, and does the rest. There are templates for web, desktop and command-line programs, APIs, C, C++, C#,
+Rust, Python, Arduino and STM32 firmware, control panels for hardware, control systems, AI, data, research, biomedical signals, OpenBCI and games; make your own
+from any of them. All the details: **[docs/TEMPLATES.md](docs/TEMPLATES.md)**.
+
+**No server? No GPU?** Everything above works with one laptop: `cfo start --local` sets up a crew there, with a free model if you have no other.
+
 Every project also gets two tools that save the captain's tokens: [Graphify](https://github.com/Graphify-Labs/graphify), a map of the code
 to look things up instead of reading files (`cfo map`), and [Ponytail](https://github.com/DietrichGebert/ponytail), which keeps the code
 written, by the captain and by the crew, to what the task needs. `--no-tools` leaves them out.
@@ -193,6 +209,12 @@ done, what is ready to run and what would sit idle.
 | | `cfo servers` | Probe every server at once: CPUs, load, memory, GPUs, model, agents |
 | | `cfo setups new <name> --servers 'a b'` · `cfo use <name>` | A project's named setup (committed), and the active one |
 | **Project** | `cfo init [name] [--yes]` | Prepare any folder: git if missing, `.codefo/` (config, gate, tasks), `AGENTS.md`, sync |
+| | `cfo init --template <name> [--lang …] [--about …] [--set KEY=…] [--github]` | A new project in an empty folder: starter, documents, first tasks. `--github` makes a private repository; public only with `--public` |
+| | `cfo templates [show <name> \| copy <name> <new>]` | What a project can start from; copy one to make it yours |
+| | `cfo git [--remote URL]` | Who signs the commits, and whether you can push to the remote; says how to fix it |
+| | `cfo gate --use make\|cmake\|npm\|cargo\|pytest` | A ready-made gate for that stack (`cfo init` finds it by itself) |
+| **Reuse** | `cfo find [--lang L] <words>` · `cfo find --get <owner/repo>` | What already exists on GitHub, with its licence, a line each; a copy to read, outside the project |
+| | `cfo skill add <owner/repo> <folder>` | One skill made by others, fixed to a commit, with its licence |
 | | `cfo tools` | Install what saves the captain's tokens and is missing here: Ponytail and Graphify (`cfo init` already does; `--no-tools` leaves them out) |
 | | `cfo map outline <file>` · `def\|callers\|tests <name>` · `query "…"` | Look code up in a map instead of reading files; always up to date |
 | | `cfo sync` · `cfo gate` | Push `main` to the server · run the gate locally |
@@ -204,12 +226,15 @@ done, what is ready to run and what would sit idle.
 | | `cfo queue <task>...` | Start each as slots free; a spec line `Depends on: <id>` holds it until that task is merged (independent tasks run in parallel) |
 | | `cfo status [task]` · `cfo wait <task>... [--any]` · `cfo log <task>` | Watch it; `wait` prints each task the moment it ends (`--any`: return at the first, so you can review it while the rest run); full log |
 | | `cfo fetch <task>` · `cfo merge <task>` · `cfo stop` | Bring the branch and report, stage the merge, stop the agent |
+| **Care** | `cfo tidy [--yes] [--deep]` | Finished specs in one line each, old builds, what the servers keep, documents that may be old. Shows first; never touches the DNA |
+| | `cfo dna [accept]` | What the project is, whatever else changes: `docs/DNA.md`, sealed with your yes |
+| | `cfo done <task>` | You did that task without the crew: what waits for it can go on |
 | **CPUs** | `cfo farm [--ref R] [--on alias] -- <cmd>` | One command on all cores of the least loaded server, in a fresh checkout |
 | | `cfo farm --sweep N [-j J] -- <cmd {i}>` | N runs split over every server's CPUs; failures counted; `cfo farm-get <id>` copies the logs |
 | **Lanes** | `cfo lanes` · `cfo lane add <name> [--agent kilo\|codex\|claude\|opencode] [--takes size] [--oss ollama\|lmstudio] …` | The crew: occupancy per lane; add or remove one |
 | | `cfo lane agent <name> kilo\|opencode` | Who drives a lane's local model; OpenCode leaves it more context, Kilo is the default of `cfo start` |
 | | `cfo secret NAME` | Store an API key on the servers only (stdin, mode 600) |
-| **History** | `cfo ledger` | Every task with its duration and size |
+| **History** | `cfo ledger` · `cfo ledger report [--all] [--since DATE]` | Every task with its duration and size · each model week by week, and the code received for each line of spec |
 
 ## 🔌 Works with your setup
 
@@ -231,6 +256,7 @@ The reference setup is what CodeFO is polished on first. Every part of it can be
 |---|---|
 | [**User manual**](docs/MANUAL.md) | Prerequisites, server setup, the first project, daily use, other setups, troubleshooting |
 | [CLAUDE.md](CLAUDE.md) | **AI agents start here**: the captain's loop, what to delegate, the rules |
+| [docs/TEMPLATES.md](docs/TEMPLATES.md) | New projects: the templates, languages, your own templates, skills |
 | [docs/TASKS.md](docs/TASKS.md) | Writing specs a local model can finish, and the anti-patterns we hit |
 | [docs/WORKFLOW.md](docs/WORKFLOW.md) | Roles, the server layout, a task's life, the gate |
 | [docs/SERVERS.md](docs/SERVERS.md) | Several servers at once, per-GPU model instances, lanes and the crew on your own machine |
@@ -244,13 +270,16 @@ The reference setup is what CodeFO is polished on first. Every part of it can be
 |---|---|
 | `bin/cfo` | The whole CLI: one POSIX shell script (git, ssh, scp and curl are all it needs) |
 | `skills/codefo/` | The Claude Code skill (`/codefo`) |
-| `templates/` | Per-project config, gate, `AGENTS.md`, task template and the agent's prompt |
+| `templates/` | Per-project config, gate, `AGENTS.md`, task template and the agent's prompt; `projects/` and `parts/` for new projects, `gates/` for each stack |
 | `server/` | llama.cpp scripts (`llm/`), the Kilo config example, Rocky 8 setup |
 | `docs/` | Manual, guides, lessons, media |
 | `tests/test_cfo.sh` | End-to-end test: a throwaway "server" and a fake agent run the full loop, lanes, presets and empty runs (59 checks) |
 | `tests/test_start.sh` | First contact: folders without git or in disorder, the guided setup, OpenCode, sizes, plan, lanes out of quota, the crew ranking, effort (90 checks) |
 | `tests/test_tools.sh` | Ponytail and Graphify: new and older projects, the map in git and in merges, off, no network (31 checks) |
 | `tests/test_multi.sh` | Several fake servers: setups, scheduling, queue, distributed farm, per-GPU instances, unmanaged models (56 checks) |
+| `tests/test_tidy.sh` | `cfo tidy` and the DNA: what goes, and what never does |
+| `tests/test_gates.sh` | The ready-made gates and the ledger report |
+| `tests/test_templates.sh` | New projects: every template with its own tests, languages, the remote, `cfo find`, skills |
 
 ## 🛣️ Roadmap
 
@@ -267,8 +296,10 @@ The reference setup is what CodeFO is polished on first. Every part of it can be
 - [x] The crew ranked for each task from the captain's reviews (`cfo crew`, `cfo rate`)
 - [x] The local model first, free cloud models as help, and the effort set per task
 - [ ] Optional farm backends (GNU parallel, Slurm)
-- [ ] Ledger reports: time and size per task, trends per model
-- [ ] Ready-made gates for common stacks (Make, CMake, npm, cargo, pytest)
+- [x] Ledger reports: time and size per task, trends per model
+- [x] Ready-made gates for common stacks (Make, CMake, npm, cargo, pytest)
+- [x] Project templates, with the first tasks specified, and useful with only one machine
+- [ ] One project from several templates (firmware and its panel in one repository)
 
 ---
 

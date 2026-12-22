@@ -73,8 +73,9 @@ check "cmake is found by its tests" 'grep -q "gate for CMake" .codefo/check.sh'
 if (PATH=$REAL_PATH; command -v cmake) >/dev/null; then
   cgate() { PATH=$REAL_PATH HOME=$REAL_HOME sh .codefo/check.sh >"$T/out" 2>&1; }
   check "cmake: builds outside the project and runs ctest" 'cgate && grep -q "100% tests passed" "$T/out" && [ -z "$(git status --porcelain)" ]'
+  sleep 1   # the make of macOS sees changes by whole seconds
   echo 'int main() { return 1; }' > t.cpp; check "a test that fails is a failure" '! cgate'
-  sed -i.bak /add_test/d CMakeLists.txt; echo 'int main() { return 0; }' > t.cpp; check "and so is having no tests" '! cgate'
+  sed -i.bak /add_test/d CMakeLists.txt; sleep 1; echo 'int main() { return 0; }' > t.cpp; check "and so is having no tests" '! cgate'
 else echo "not run: cmake (not here)"; fi
 
 # ---- the ledger report ----

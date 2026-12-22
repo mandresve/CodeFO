@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <a href="docs/BRIEF.md">What it is for</a> ·
+  <a href="docs/DNA.md">What it is for</a> ·
   <a href="AGENTS.md">How it is built</a> ·
   <a href=".codefo/tasks">Tasks</a>
 </p>
