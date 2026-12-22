@@ -685,9 +685,9 @@ readme() {   # readme DIR — put the header and the footer on the template's RE
   [ -f "$1/files/README.md" ] && grep -qxF README.md "$CONF_DIR/starter.files" && [ "$(head -1 "$1/files/README.md")" = '# @NAME@' ] || return 0
   a=$(git config user.name); a=${a:+Made by <b>$(html "$a")</b> · }
   about=$(html "$CFOV_ABOUT"); b=$(badges "$(template_get "$1" NEEDS)" "$(template_get "$1" BADGES)")
-  { CFOV_BADGES=$b CFOV_ABOUT=$about fill "$CFO_HOME/templates/readme/head.md"
+  ( CFOV_BADGES=$b CFOV_ABOUT=$about fill "$CFO_HOME/templates/readme/head.md"
     awk 'NR == 1 || (!body && ($0 == "" || $0 == "@ABOUT@")) { next } { body = 1; print }' "$1/files/README.md" > "$CONF_DIR/body.md"; fill "$CONF_DIR/body.md"
-    CFOV_AUTHOR=$a fill "$CFO_HOME/templates/readme/foot.md"; } > README.md
+    CFOV_AUTHOR=$a fill "$CFO_HOME/templates/readme/foot.md"; ) > README.md
   rm -f "$CONF_DIR/body.md"
 }
 template_apply() {   # template_apply NAME PROJECT — the starter files, the documents and the first tasks
