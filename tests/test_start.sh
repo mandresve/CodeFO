@@ -11,7 +11,7 @@ unset LC_ALL LC_MESSAGES LANG; export CFO_NO_MODEL=1   # a real GPU and its mode
 export HOME="$T/home" CODEFO_CONFIG_DIR="$T/home/.config/codefo" GIT_CONFIG_NOSYSTEM=1 CFO_INTERACTIVE=no
 export CFO_TOOLS=''   # Ponytail and Graphify have their own tests: test_tools.sh
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin CFO_SYSTEM_BIN=/nonexistent   # not the agents of the machine that runs this
-mkdir -p "$HOME"
+mkdir -p "$HOME" "$CODEFO_CONFIG_DIR"; echo LLM_PORT=9 > "$CODEFO_CONFIG_DIR/config"   # nobody answers there: a real model may be on 8080
 pass=0; fail=0
 check() { if eval "$2"; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: $1"; fi; }
 new() { mkdir -p "$T/$1"; cd "$T/$1" || exit 1; }
