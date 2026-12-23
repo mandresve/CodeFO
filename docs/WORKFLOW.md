@@ -41,6 +41,7 @@ projects/<name>/
        commits are by CodeFO whatever git config the server has;
      - `CFO_PROMPT`, made from `templates/agent_prompt.txt`.
    - The project's `SETUP` runs first.
+   - With `TEST_QUICK` in `.codefo/config`, the agent is told to check itself with it while it works (`CFO_TEST_QUICK`). The gate always runs the whole `TEST`.
 2. The agent reads the context, writes the tests and the code, commits, runs the gate, pushes its branch and
    writes the report.
 3. `cfo wait <id>` returns when `work/agent-<id>.end` exists. That file holds the exit code and the end time.

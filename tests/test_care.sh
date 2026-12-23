@@ -156,6 +156,16 @@ check "the gate does not repeat the tests of a tree that passed" '[ "$(n)" = "$k
 check "but it looks at the branch" 'printf "%s" "$out" | grep -q "branch: agent/g"'
 check "--fresh, and a tree with changes, run them" '"$CFO" gate --fresh >/dev/null 2>&1; [ "$(n)" = $((k + 1)) ] && echo more >> z.txt && "$CFO" gate >/dev/null 2>&1; [ "$(n)" = $((k + 2)) ]'
 git checkout -q z.txt; git checkout -q main
+# ---- quick tests ----
+printf '%s\n' 'sh -c "$CFO_TEST_QUICK" > "$HOME/quick" 2>&1; echo "$CFO_PROMPT" > "$HOME/prompt"; echo q > q.txt; git add q.txt; git commit -qm q; sh -c "$CFO_GATE" > "$HOME/gate" 2>&1; git push -q origin "agent/$CFO_TASK"; echo r > "$CFO_REPORT"' > "$HOME/quick.sh"
+"$CFO" lane add quick --local --cmd "sh $HOME/quick.sh" --slots 3 >/dev/null
+printf '# Task `quick`: x\n\nSize: small\n' > .codefo/tasks/quick.md; cp .codefo/tasks/quick.md .codefo/tasks/quick2.md
+sed -e "s/^LANES=.*/LANES='quick'/" -e "s/^TEST_QUICK=.*/TEST_QUICK='echo only the quick'/" -e "s/^TEST=.*/TEST='echo the whole suite'/" "$T/keep" > .codefo/config; git add -A; git commit -qm quick
+"$CFO" run quick >/dev/null; "$CFO" wait quick --poll 1 >/dev/null
+check "the agent has the quick tests and is told so" 'grep -qx "only the quick" "$HOME/quick" && grep -q "CFO_TEST_QUICK" "$HOME/prompt"'
+check "its gate runs the whole suite" 'grep -q "the whole suite" "$HOME/gate" && grep -q "GATE: PASS" "$HOME/gate"'
+sed -i.b "s/^TEST_QUICK=.*/TEST_QUICK=''/" .codefo/config; rm .codefo/config.b; git add -A; git commit -qm noquick; "$CFO" run quick2 >/dev/null; "$CFO" wait quick2 --poll 1 >/dev/null
+check "without TEST_QUICK the prompt says nothing" '! grep -q "CFO_TEST_QUICK" "$HOME/prompt"'
 cp "$T/keep" .codefo/config
 
 # ---- a disk that fills ----
