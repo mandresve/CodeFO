@@ -10,7 +10,7 @@
   <img src="https://img.shields.io/badge/local%20LLM-llama.cpp%20%C2%B7%20Ollama%20%C2%B7%20LM%20Studio-b06bff?style=flat-square" alt="Local LLM">
   <img src="https://img.shields.io/badge/crew-Kilo%20%C2%B7%20Codex%20%C2%B7%20Claude%20Code-f0a020?style=flat-square" alt="Crew agents">
   <img src="https://img.shields.io/badge/tests-400%2B%20passing-2ea043?style=flat-square" alt="Tests">
-  <img src="https://img.shields.io/badge/version-0.11.0-555?style=flat-square" alt="Version">
+  <img src="https://img.shields.io/badge/version-0.12.0-555?style=flat-square" alt="Version">
 </p>
 
 <p align="center">
@@ -244,10 +244,10 @@ done, what is ready to run and what would sit idle.
 | | `cfo queue <task>...` | Start each as slots free; a spec line `Depends on: <id>` holds it until that task is merged (independent tasks run in parallel) |
 | | `cfo status [task]` · `cfo wait <task>... [--any]` · `cfo log <task>` | Watch it; `wait` prints each task the moment it ends (`--any`: return at the first, so you can review it while the rest run); full log |
 | | `cfo fetch <task>` · `cfo merge <task>` · `cfo stop` | Bring the branch and report, stage the merge, stop the agent |
-| **Care** | `cfo tidy [--yes] [--deep]` | Finished specs in one line each, old builds, what the servers keep, documents that may be old. Shows first; never touches the DNA |
+| **Care** | `cfo tidy [--yes] [--deep] [--list]` | Finished specs in one line each, old builds, what the servers keep, documents that may be old. Shows first; never touches the DNA |
 | | `cfo dna [accept]` | What the project is, whatever else changes: `docs/DNA.md`, sealed with your yes |
 | | `cfo done <task>` | You did that task without the crew: what waits for it can go on |
-| **CPUs** | `cfo farm [--ref R] [--on alias] -- <cmd>` | One command on all cores of the least loaded server, in a fresh checkout |
+| **CPUs** | `cfo farm [--ref R] [--on alias] [--fresh] [--lines N] -- <cmd>` | One command on the least loaded server, in a fresh checkout, with a build cache, its share of the cores and [a summary](docs/FARM.md) |
 | | `cfo farm --sweep N [-j J] -- <cmd {i}>` | N runs split over every server's CPUs; failures counted; `cfo farm-get <id>` copies the logs |
 | **Lanes** | `cfo lanes` · `cfo lane add <name> [--agent kilo\|codex\|claude\|opencode] [--takes size] [--oss ollama\|lmstudio] …` | The crew: occupancy per lane; add or remove one |
 | | `cfo lane agent <name> kilo\|opencode` | Who drives a lane's local model; OpenCode leaves it more context, Kilo is the default of `cfo start` |
@@ -297,7 +297,7 @@ The reference setup is what CodeFO is polished on first. Every part of it can be
 | `tests/test_multi.sh` | Several fake servers: setups, scheduling, queue, distributed farm, per-GPU instances, unmanaged models (56 checks) |
 | `tests/test_model.sh` | `cfo model`: when it is suggested, the setup, the proof, and what goes wrong |
 | `tests/test_tidy.sh` | `cfo tidy` and the DNA: what goes, and what never does |
-| `tests/test_care.sh` | What a project needs is installed, runs leave nothing behind, `cfo update` |
+| `tests/test_care.sh` | What a project needs is installed, runs leave nothing behind, the disk, the build cache, the cores, results that are not repeated, the summary, `cfo update` |
 | `tests/test_gates.sh` | The ready-made gates and the ledger report |
 | `tests/test_templates.sh` | New projects: every template with its own tests, languages, the remote, `cfo find`, skills |
 

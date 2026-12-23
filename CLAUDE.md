@@ -132,6 +132,8 @@ free slots, each lane's record, the farm's CPUs, the specs that are ready and th
 `map`, `farm`, `servers`, `ledger` (history with durations; `ledger report` adds it up: use it to size tasks and to tell the user what delegation costs). For a new project: `templates`, `init --template`,
 `git`, `find`, `skill`. A task you did yourself: `done`. To care for a project: `tidy`, `dna`; for a server's model: `model`.
 `deps` installs what the project needs (Node…) here and on the servers: run it when a test fails because a program is missing. `update` brings the newest CodeFO. Runs clean up after themselves: never do it by hand over ssh.
+A farm run and the gate end with a fixed summary: read that, not the log. `(cached…)` there means that nothing ran because the same tree already passed; `--fresh` runs it.
+In a project with slow tests set `TEST_QUICK` for the agents; the gate still runs `TEST`. All of it is in docs/FARM.md.
 
 ## Working on CodeFO itself
 

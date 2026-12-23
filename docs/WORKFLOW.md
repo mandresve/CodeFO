@@ -14,12 +14,15 @@
 llm/                      start.sh stop.sh restart.sh status.sh build-llama.sh llm.conf logs/ (llm-<k>.log per instance)
 running/<project>__<task> "lane pid slot" of each running agent (the slot registry)
 node/                     the Node that CodeFO installed, if the server had none
+job.sh, cpu/              what runs each build and test, and the share of the cores of each one at work
 sweep.sh, tmp/<pid>/      what removes the leftovers of ended runs, and the temporary folder of each run
 projects/<name>/
   origin.git              bare repo; the coordinator pushes MAIN here (remote "codefo-<alias>", or "codefo")
   repo/                   the agent's clone; branches agent/<task>
   work/                   task-<id>.md, agent-<id>.log/.start/.end, agent-report-<id>.md
   scratch/<id>/           the task's $WORK: logs of its gate and tests; its build folders go when it ends
+  build-cache/            $CFO_BUILD_CACHE, shared by the farm, the gates and the agents; the oldest goes over BUILD_CACHE_GB
+  results/                what passed, with RESULT_CACHE: a log each, two weeks
   cache/                  what npm, pip and uv download; deleted when it passes 2 GB
   farm/<run-id>/          run.log or run-<i>.log + run-<i>.code (the checkout is deleted after the run)
 ```

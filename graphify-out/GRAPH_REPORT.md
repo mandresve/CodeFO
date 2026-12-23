@@ -1,17 +1,17 @@
 # Graph Report - CodeFO  (2026-12-22)
 
 ## Corpus Check
-- 313 files · ~114,886 words
+- 314 files · ~122,339 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 34 file(s) not represented in the graph (top: .conf 20, (none) 3, .axaml 3)
 
 ## Summary
-- 1435 nodes · 2425 edges · 240 communities (63 shown, 177 thin omitted)
+- 1476 nodes · 2532 edges · 235 communities (62 shown, 173 thin omitted)
 - Extraction: 98% EXTRACTED · 2% INFERRED · 0% AMBIGUOUS · INFERRED: 59 edges (avg confidence: 0.9)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `1ce2b908`
+- Built from commit: `ce452d3c`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -44,7 +44,7 @@
 - AGENTS.md — for unattended coding agents (CodeFO)
 - @NAME@: the brief
 - test_model.sh
-- LESSONS.md
+- argparse
 - TASKS.md
 - CodeFO — coordinate the server's local model and CPUs
 - CLAUDE.md: @NAME@
@@ -56,7 +56,6 @@
 - AGENTS.md
 - TEMPLATE.md
 - Session
-- bench.py
 - pytest
 - pathlib
 - test_checksum.cpp
@@ -112,7 +111,6 @@
 - 7. Other setups
 - 2. Prepare the server
 - dataclasses
-- UserError
 - simulate
 - CodeFO: its DNA
 - @NAME@: its DNA
@@ -128,7 +126,6 @@
 - example
 - typing
 - Dataset
-- webhmi/files/app/checksum.py
 - openbci/files/tests/test_recording.py
 - signals/files/tests/test_recording.py
 - get.sh
@@ -137,9 +134,8 @@
 - The design
 - public/main.js
 - ai/files/tests/test_main.py
-- FARM.md
+- The farm: using the server's CPUs
 - 1. What you need before you start
-- 🚀 Quick start
 - The model
 - The control
 - tpl-c.md
@@ -239,19 +235,19 @@
 ## Import Cycles
 - None detected.
 
-## Communities (240 total, 177 thin omitted)
+## Communities (235 total, 173 thin omitted)
 
 ### Community 2 - "package.json"
 Cohesion: 0.07
 Nodes (34): jsdom, react, react-dom, @testing-library/dom, @testing-library/react, @types/react, @types/react-dom, typescript (+26 more)
 
 ### Community 3 - "cli.py"
-Cohesion: 0.23
-Nodes (5): build_parser(), cmd_info(), main(), build_parser(), main()
+Cohesion: 0.20
+Nodes (5): build_parser(), cmd_info(), main(), UserError, Task `base-commands`: add, list and remove from the command line
 
 ### Community 4 - "README.md"
-Cohesion: 0.14
-Nodes (11): 🧰 Commands, 🧠 Delegate code, 📚 Documentation, ✨ How it works, 👥 Lanes: who is in the crew, 📊 Measured, not promised, 🗂️ Repository layout, 🛣️ Roadmap (+3 more)
+Cohesion: 0.10
+Nodes (17): 2026-12-20: a map of the code for the captain, First project: a C++17 game (2026-12-15/16), Lessons and measurements, A new project, from an empty folder, 🧰 Commands, 🧠 Delegate code, 📚 Documentation, ✨ How it works (+9 more)
 
 ### Community 5 - "test_gates.sh"
 Cohesion: 0.13
@@ -314,7 +310,7 @@ Cohesion: 0.14
 Nodes (11): Avalonia (12.2.2), Avalonia.Desktop (12.2.2), Avalonia.Headless.XUnit (12.2.2), Avalonia.Themes.Fluent (12.2.2), CommunityToolkit.Mvvm (8.4.2), Microsoft.NET.Test.Sdk (18.13.0), xunit.runner.visualstudio (3.1.5), xunit.v3 (3.2.2) (+3 more)
 
 ### Community 20 - "Setting up a CodeFO server"
-Cohesion: 0.29
+Cohesion: 0.25
 Nodes (7): 1. Access from your machine, 2. Toolchain (on the server), 3. The model, 4. The agent CLI, 5. Check, Maintenance, Setting up a CodeFO server
 
 ### Community 21 - "Writing tasks the local model can finish"
@@ -353,12 +349,12 @@ Nodes (4): Decisions, First things it must do, @NAME@: the brief, Open questions
 Cohesion: 0.14
 Nodes (17): CFO_INTERACTIVE, CFO_NO_DEPS, CFO_NPM_REGISTRY, CFO_SYSTEM_BIN, CFO_TICK, CFO_TOOLS, check(), CODEFO_CONFIG_DIR (+9 more)
 
-### Community 30 - "LESSONS.md"
-Cohesion: 0.50
-Nodes (3): 2026-12-20: a map of the code for the captain, First project: a C++17 game (2026-12-15/16), Lessons and measurements
+### Community 30 - "argparse"
+Cohesion: 0.27
+Nodes (4): build_parser(), main(), build_parser(), main()
 
 ### Community 31 - "TASKS.md"
-Cohesion: 0.40
+Cohesion: 0.33
 Nodes (5): Project templates, Screens, and skills made by others, The languages, The remote repository, Your own templates
 
 ### Community 32 - "CodeFO — coordinate the server's local model and CPUs"
@@ -370,8 +366,12 @@ Cohesion: 0.50
 Nodes (3): CLAUDE.md: @NAME@, Rules, The first session (delete this section when it is done)
 
 ### Community 35 - "test_health.py"
-Cohesion: 0.38
+Cohesion: 0.20
 Nodes (3): Task `tpl-api`: a project template for web APIs, test_importing_creates_no_file(), test_unknown_path_is_404()
+
+### Community 37 - "templates/gate.sh"
+Cohesion: 0.83
+Nodes (3): run_test(), say(), gate.sh script
 
 ### Community 41 - "Session"
 Cohesion: 0.05
@@ -382,7 +382,7 @@ Cohesion: 0.08
 Nodes (23): Run, run(), main(), FirstOrder, Proportional, one(), test_a_disturbance_moves_the_output(), test_a_measurement_that_is_not_a_number_gives_the_lowest_output() (+15 more)
 
 ### Community 44 - "pathlib"
-Cohesion: 0.16
+Cohesion: 0.18
 Nodes (4): Task `tpl-data`: a project template for data analysis, DataError, read_csv(), Task `base-report`: one command makes the report again from the raw data
 
 ### Community 45 - "test_checksum.cpp"
@@ -402,8 +402,8 @@ Cohesion: 0.14
 Nodes (5): Task `tpl-webhmi`: a project template for control panels for hardware in the browser, client(), Clock, test_latest(), test_the_page_is_served()
 
 ### Community 96 - "test_care.sh"
-Cohesion: 0.16
-Nodes (14): CFO_INTERACTIVE, CFO_NO_MODEL, CFO_NODE_DIST, CFO_SYSTEM_BIN, CFO_TOOLS, check(), CODEFO_CONFIG_DIR, dist() (+6 more)
+Cohesion: 0.10
+Nodes (37): cache_env(), cpu_all(), cpu_join(), cpu_leave(), cpu_live(), cpu_lock(), cpu_pin(), cpu_share() (+29 more)
 
 ### Community 97 - "numpy"
 Cohesion: 0.24
@@ -422,8 +422,8 @@ Cohesion: 0.29
 Nodes (7): 2.0 Let CodeFO do it, 2.1 Toolchain, 2.2 GPU driver and CUDA, 2.3 Choosing a model, 2.4 llama.cpp, 2.5 The agent CLI, 2. Prepare the server
 
 ### Community 116 - "simulate"
-Cohesion: 0.24
-Nodes (6): build_parser(), main(), simulate(), test_a_bad_parameter_is_named(), test_a_case_with_a_known_answer(), test_the_same_seed_gives_the_same_result()
+Cohesion: 0.33
+Nodes (4): simulate(), test_a_bad_parameter_is_named(), test_a_case_with_a_known_answer(), test_the_same_seed_gives_the_same_result()
 
 ### Community 117 - "CodeFO: its DNA"
 Cohesion: 0.50
@@ -434,7 +434,7 @@ Cohesion: 0.50
 Nodes (3): Decisions that hold, @NAME@: its DNA, Principles
 
 ### Community 125 - "MostFrequent"
-Cohesion: 0.26
+Cohesion: 0.23
 Nodes (5): MostFrequent, main(), test_a_tie_is_the_lowest(), test_it_says_the_most_frequent_class(), Task `base-train`: one command, one configuration, one result that can be repeated
 
 ### Community 127 - "hmi/files/tests/test_simulated.py"
@@ -446,20 +446,16 @@ Cohesion: 0.31
 Nodes (6): Clock, make(), test_a_reading_every_100_ms(), test_it_answers_that_it_is_there(), test_orders_that_are_refused_change_nothing(), test_the_value_goes_to_the_target()
 
 ### Community 130 - "example"
-Cohesion: 0.31
+Cohesion: 0.39
 Nodes (4): example(), test_the_first_two_columns_say_the_class(), test_the_same_seed_gives_the_same_data(), test_the_shapes()
 
 ### Community 132 - "typing"
-Cohesion: 0.32
-Nodes (3): body_of(), checksum(), with_sum()
+Cohesion: 0.12
+Nodes (7): create_app(), body_of(), checksum(), with_sum(), body_of(), checksum(), with_sum()
 
 ### Community 133 - "Dataset"
 Cohesion: 0.29
 Nodes (3): Task `tpl-ai`: a project template for machine learning, Dataset, Task `base-split`: a part to learn and a part to test, that share nobody
-
-### Community 134 - "webhmi/files/app/checksum.py"
-Cohesion: 0.38
-Nodes (3): body_of(), checksum(), with_sum()
 
 ### Community 137 - "get.sh"
 Cohesion: 0.67
@@ -470,8 +466,8 @@ Cohesion: 0.33
 Nodes (5): Another F4, Arduino Mega, Every AVR (Mega, Uno, Nano, Leonardo, Micro), STM32F4, The boards
 
 ### Community 139 - "sweep.sh"
-Cohesion: 0.80
-Nodes (4): alive(), drop(), running(), sweep.sh script
+Cohesion: 0.42
+Nodes (9): alive(), clean_run(), drop(), in_use(), inside(), prune(), running(), sweep.sh script (+1 more)
 
 ### Community 140 - "The design"
 Cohesion: 0.40
@@ -481,37 +477,33 @@ Nodes (4): If it is a serious game, The design, The game, The look
 Cohesion: 0.50
 Nodes (4): refresh(), show(), state, value
 
-### Community 143 - "FARM.md"
-Cohesion: 0.50
-Nodes (3): Good uses, Not for the farm, The farm: using the server's CPUs
+### Community 143 - "The farm: using the server's CPUs"
+Cohesion: 0.25
+Nodes (8): Good uses, Not for the farm, The build cache, The cores, The disk, The farm: using the server's CPUs, The summary, What already passed
 
 ### Community 144 - "1. What you need before you start"
 Cohesion: 0.50
 Nodes (4): 1. What you need before you start, Accounts and access, Hardware, Software
 
-### Community 147 - "🚀 Quick start"
-Cohesion: 0.67
-Nodes (3): A new project, from an empty folder, 🚀 Quick start, Update
-
 ## Knowledge Gaps
-- **108 isolated node(s):** `PATH`, `PATH`, `Avalonia (12.2.2)`, `Avalonia.Desktop (12.2.2)`, `Avalonia.Themes.Fluent (12.2.2)` (+103 more)
-  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 742 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
-- **177 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
+- **109 isolated node(s):** `PATH`, `PATH`, `Avalonia (12.2.2)`, `Avalonia.Desktop (12.2.2)`, `Avalonia.Themes.Fluent (12.2.2)` (+104 more)
+  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 748 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
+- **173 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
 - **Why does `Session` connect `Session` to `Input`?**
-  _High betweenness centrality (0.016) - this node is a cross-community bridge._
+  _High betweenness centrality (0.017) - this node is a cross-community bridge._
 - **What connects `PATH`, `PATH`, `Avalonia (12.2.2)` to the rest of the system?**
-  _108 weakly-connected nodes found - possible documentation gaps or missing edges._
-- **Should `die` be split into smaller, more focused modules?**
-  _Cohesion score 0.14583333333333334 - nodes in this community are weakly interconnected._
+  _109 weakly-connected nodes found - possible documentation gaps or missing edges._
+- **Should `cfo` be split into smaller, more focused modules?**
+  _Cohesion score 0.10628019323671498 - nodes in this community are weakly interconnected._
 - **Why does `Task `tpl-game`: a project template for video games, serious games included` connect `Input` to `Session`?**
-  _High betweenness centrality (0.013) - this node is a cross-community bridge._
-- **Should `say` be split into smaller, more focused modules?**
-  _Cohesion score 0.13655761024182078 - nodes in this community are weakly interconnected._
+  _High betweenness centrality (0.015) - this node is a cross-community bridge._
 - **Should `package.json` be split into smaller, more focused modules?**
   _Cohesion score 0.07179487179487179 - nodes in this community are weakly interconnected._
 - **Should `README.md` be split into smaller, more focused modules?**
-  _Cohesion score 0.1437908496732026 - nodes in this community are weakly interconnected._
+  _Cohesion score 0.10144927536231885 - nodes in this community are weakly interconnected._
+- **Should `test_gates.sh` be split into smaller, more focused modules?**
+  _Cohesion score 0.12631578947368421 - nodes in this community are weakly interconnected._

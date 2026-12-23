@@ -381,6 +381,9 @@ What npm, pip and uv download is kept once per project, so that tests start fast
 removes its temporary files and the build folders that were not there before it; your own builds and `node_modules` stay. Branches, reports, logs and tasks at work are never touched.
 **So a task delivers only what it commits:** a result that git ignores has to go to a file under 1 MB, or a `.log`, in `$WORK`.
 
+**Farm runs** keep their logs and what your command left in `$WORK`, except the paths you name in `CLEAN` (`.codefo/config`). See [FARM.md](FARM.md) for that, for the build
+cache (`BUILD_CACHE_GB`), and for `RESULT_CACHE`, which does not repeat what already passed. Below 10 % of free disk `cfo plan` and `cfo doctor` warn; below 3 % nothing new starts.
+
 **When you ask.** What a project leaves behind costs space, and tokens each time somebody reads it. `cfo tidy` shows what it would do and changes nothing; `cfo tidy --yes` does it:
 
 | What | What happens |
