@@ -9,6 +9,7 @@
 # - folders, and files over 1 MB that are not logs, in the task's scratch folder ($WORK)
 # - in farm/<id>: src, when the run was cut, and in its $WORK cmake-* and the paths of CLEAN (.codefo/config, in CFO_CLEAN here)
 # - the project's download cache (npm, pip, uv), when it is over CFO_CACHE_MB and nothing is running
+# - the oldest files of the project's build cache, when it is over CFO_BUILD_CACHE_MB
 # A run with a live process is left alone, whoever started it, and no symbolic link is followed. Branches, reports, logs and files that are not ignored are never touched.
 set -u
 root=$1; name=$2; do=$3; ended=${4:-}; kb=0
@@ -71,5 +72,17 @@ done
 if [ $busy = 0 ]; then
   for x in work/cmake-*; do drop "$x"; done   # older versions built there
   [ ! -d cache ] || [ "$(du -sk cache | cut -f1)" -le $((${CFO_CACHE_MB:-2048} * 1024)) ] || drop cache
+fi
+prune() {   # keep build-cache under its limit: the oldest files go, down to 90%. ccache keeps its own half
+  limit=$((${CFO_BUILD_CACHE_MB:-5120} * 1024)); own=0; [ ! -d build-cache/ccache ] || own=$(du -sk build-cache/ccache | cut -f1)
+  if stat -c %Y . >/dev/null 2>&1; then set -- -c '%Y %b %n'; else set -- -f '%m %b %N'; fi
+  find build-cache -path build-cache/ccache -prune -o -type f -exec stat "$@" {} + 2>/dev/null | sort -n > "$list"
+  awk -v max=$((limit - own)) '{ s += $2 / 2; b[NR] = $2 / 2; sub(/^[0-9]+ [0-9]+ /, ""); f[NR] = $0 }
+    END { if (s > max) for (i = 1; i <= NR && s > max * 0.9; i++) { print f[i]; s -= b[i] } }' "$list" | while read -r x; do rm -f "$x"; done
+  find build-cache -mindepth 1 -path build-cache/ccache -prune -o -type d -empty -mmin +60 -exec rmdir {} + 2>/dev/null
+}
+if [ "$do" != 0 ] && [ -d build-cache ] && [ ! -L build-cache ]; then
+  [ -z "$(find build-cache.lock -maxdepth 0 -mmin +10 2>/dev/null)" ] || rmdir build-cache.lock
+  if mkdir build-cache.lock 2>/dev/null; then list="build-cache.lock.list"; prune; rm -f "$list"; rmdir build-cache.lock; fi
 fi
 echo $kb

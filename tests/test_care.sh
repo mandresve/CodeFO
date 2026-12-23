@@ -109,6 +109,22 @@ aged "$(date -v-3H +%Y%m%d%H%M 2>/dev/null || date -d '3 hours ago' +%Y%m%d%H%M)
 check "with --yes the builds of recent ones go, and their logs stay" '[ ! -e "$old/src" ] && [ ! -e "$old/work/native" ] && [ -f "$old/run.log" ] && [ -f "$HOME/precious/p" ] && [ -L "$S/farm/20200101-000000-2/work/native" ]'
 cp "$T/keep" .codefo/config
 
+# ---- the build cache ----
+out=$("$CFO" farm -- 'echo "$CFO_BUILD_CACHE"; echo o > "$CFO_BUILD_CACHE/.t"; mv "$CFO_BUILD_CACHE/.t" "$CFO_BUILD_CACHE/o"')
+check "a farm run has the project's build cache" 'printf "%s" "$out" | grep -qx "$S/build-cache"'
+check "and finds there what the last one left" '"$CFO" farm -- "cat \$CFO_BUILD_CACHE/o" | grep -qx o'
+for i in 1 2 3 4; do dd if=/dev/zero of="$S/build-cache/f$i" bs=1024 count=400 2>/dev/null; touch -t 20200101000$i "$S/build-cache/f$i"; done
+CFO_BUILD_CACHE_MB=1 "$CFO" farm -- true >/dev/null
+check "over its limit the oldest go, down to it" '[ ! -e "$S/build-cache/f1" ] && [ ! -e "$S/build-cache/f2" ] && [ -f "$S/build-cache/f4" ] && [ -f "$S/build-cache/o" ] && [ "$(du -sk "$S/build-cache" | cut -f1)" -le 1024 ]'
+check "0 turns it off" 'CFO_BUILD_CACHE_MB=0 "$CFO" farm -- "echo cache=\$CFO_BUILD_CACHE" | grep -qx "cache="'
+printf '#!/bin/sh\necho "ccache $CCACHE_DIR $CCACHE_MAXSIZE $CCACHE_BASEDIR"\n' > "$T/bin/ccache"; chmod +x "$T/bin/ccache"; [ -e "$T/bin/cc" ] || ln -s ccache "$T/bin/cc"
+check "ccache, where it is installed, keeps its half there" '"$CFO" farm -- "cc" | grep -qx "ccache $S/build-cache/ccache 2560M $S"'
+rm "$T/bin/ccache"; check "and is left alone where it is not" '"$CFO" farm -- "echo dir=\$CCACHE_DIR" | grep -qx "dir="'
+# Two jobs at once write the same entry aside and rename it: nobody reads half of one.
+w='for i in $(seq 40); do if [ -f "$CFO_BUILD_CACHE/big" ]; then [ "$(wc -c < "$CFO_BUILD_CACHE/big" | tr -d " ")" = 300000 ] || echo TORN; fi; t="$CFO_BUILD_CACHE/.big.$$"; head -c 300000 /dev/zero > "$t"; mv "$t" "$CFO_BUILD_CACHE/big"; done; echo done'
+CFO_BUILD_CACHE_MB=1 "$CFO" farm -- "$w" > "$T/a" & CFO_BUILD_CACHE_MB=1 "$CFO" farm -- "$w" > "$T/b"; wait
+check "two at once end well and break nothing" 'grep -qx done "$T/a" && grep -qx done "$T/b" && ! grep -q TORN "$T/a" "$T/b" && [ ! -e "$S/build-cache.lock" ]'
+
 # ---- a disk that fills ----
 rm "$T/bin/df"; printf '#!/bin/sh\necho "Filesystem 1024-blocks Used Available Capacity Mounted"; f=$(cat "%s/free"); echo "/dev/x 100 $((100 - f)) $f 1%% /"\n' "$T" > "$T/bin/df"; chmod +x "$T/bin/df"
 echo 7 > "$T/free"

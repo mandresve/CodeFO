@@ -285,10 +285,12 @@ load_project() {
     ( cmd_init ) || exit 1
   fi
   NAME=""; MAIN=main; SETUP=":"; GATE="sh .codefo/gate.sh"; TEST="true"; PROTECTED='^(AGENTS\.md|CLAUDE\.md|\.codefo/)'
-  CONTEXT_FILES="AGENTS.md"; LANES=local; USE=""; TOOLS=$TOOLS_DEFAULT; CLEAN=""
+  CONTEXT_FILES="AGENTS.md"; LANES=local; USE=""; TOOLS=$TOOLS_DEFAULT; CLEAN=""; BUILD_CACHE_GB=5
   . ./.codefo/config
   TOOLS=${CFO_TOOLS-$TOOLS}
   [ -n "$NAME" ] || die ".codefo/config: NAME is empty"
+  case "$BUILD_CACHE_GB" in ''|*[!0-9]*) die ".codefo/config: BUILD_CACHE_GB is a whole number (0: no build cache)" ;; esac
+  BUILD_MB=${CFO_BUILD_CACHE_MB:-$((BUILD_CACHE_GB * 1024))}
   load_setup
 }
 # A setup (.codefo/setups/<name>.conf, committed) names the servers (aliases), lanes and farm servers a project uses.
@@ -861,6 +863,7 @@ cmd_deps() {   # cfo deps [--check] — what the project needs, here and on its 
     if ! rsh true 2>/dev/null; then warn "$s does not answer: run cfo deps when it is back"; rc=1; continue; fi
     needs_check "$s" "$needs" "$SETUP" remote || rc=1; done
   [ $rc = 1 ] || say "everything it needs is there"
+  case "$needs" in *ccache*) ;; *c++*|*"cc "*) say "tip: with ccache what one run compiles serves the next ones. To install it: add 'ccache 3.0' to NEEDS in .codefo/config, then cfo deps" ;; esac
   return $rc
 }
 may_commit() {   # may_commit BRANCH — somebody agreed to it, and the branch is the one agents start from
@@ -1046,7 +1049,8 @@ tidy_server() {   # tidy_server 0|1 IDS — on the current server: say (0) or re
     echo \"\$n \$f \$kb\"" 2>/dev/null
 }
 sweep() {   # sweep 0|1|2 — on the current server: the KB that ended runs left there (0), removed (1; 2: also in runs of an older CodeFO)
-  rcp "$CFO_HOME/server/setup/sweep.sh" "$REMOTE_ROOT/sweep.sh" 2>/dev/null && k=$(rsh "CFO_CLEAN=$(q "${CLEAN:-}") CFO_CACHE_MB=$(q "${CFO_CACHE_MB:-2048}") sh $REMOTE_ROOT/sweep.sh $REMOTE_ROOT $(q "$NAME") $1")
+  rcp "$CFO_HOME/server/setup/job.sh" "$REMOTE_ROOT/job.sh" 2>/dev/null && rcp "$CFO_HOME/server/setup/sweep.sh" "$REMOTE_ROOT/sweep.sh" 2>/dev/null &&
+    k=$(rsh "CFO_BUILD_CACHE_MB=$BUILD_MB CFO_CLEAN=$(q "${CLEAN:-}") CFO_CACHE_MB=$(q "${CFO_CACHE_MB:-2048}") sh $REMOTE_ROOT/sweep.sh $REMOTE_ROOT $(q "$NAME") $1")
   [ -z "${SWEPT:-}" ] || printf '%s\n' "$k" | sed '$d' > "$SWEPT"
   k=$(printf '%s\n' "$k" | tail -n 1); case "${k:-}" in ''|*[!0-9]*) echo 0 ;; *) echo "$k" ;; esac
 }
@@ -1681,7 +1685,7 @@ run_task() {
   rcp "$file" "$PDIR/work/task-$task.md" || { unlock; die "cannot copy the task file to $P_SERVER"; }
   prompt=$(sed -e "s/@TASK@/$task/g" -e "s|@CONTEXT@|$CONTEXT_FILES|g" "$CFO_HOME/templates/agent_prompt.txt" | { if inlist ponytail "$TOOLS"; then cat; else grep -v '^Write the least code'; fi; } | tr '\n' ' ')
   [ "$L_COMMIT" = cfo ] && prompt="$prompt Your sandbox cannot write .git: do not commit or push; CodeFO commits and pushes your changes when you end. Still run the gate and write the report."
-  rsh_in "cd $PDIR && TASK=$(q "$task") PROJECT=$(q "$NAME") LANE=$(q "$P_LANE") ALIAS=$(q "$P_SERVER") LLM_PORT=$LLM_PORT INSTANCES=$S_INSTANCES RUNNING=\$HOME/$REMOTE_ROOT/running SECRETS=\$HOME/$REMOTE_ROOT/secrets.env AGENT_PATH=$(agent_path) CFO_ROOT=\$HOME/$REMOTE_ROOT CFO_CLEAN=$(q "$CLEAN") CFO_CACHE_MB=$(q "${CFO_CACHE_MB:-2048}") CFO_MAIN=$(q "$MAIN") CFO_SETUP=$(q "$SETUP") CFO_GATE=$(q "$GATE") CFO_PROMPT=$(q "$prompt") CFO_MODEL=$(q "$L_MODEL") CFO_AGENT_CMD=$(q "$L_CMD") CFO_COMMIT=$(q "$L_COMMIT") CFO_EMPTY=$EMPTY CFO_EFFORT=$(q "$effort") KILO_MODEL=$(q "$kilo_model") OC_MODEL=$(q "$oc_model") GIT_AUTHOR_NAME=$(q "$AGENT_NAME") GIT_AUTHOR_EMAIL=$(q "$AGENT_EMAIL") GIT_COMMITTER_NAME=$(q "$AGENT_NAME") GIT_COMMITTER_EMAIL=$(q "$AGENT_EMAIL") sh -s" <<'EOF' || { unlock; die "the agent did not start on $P_SERVER"; }
+  rsh_in "cd $PDIR && TASK=$(q "$task") PROJECT=$(q "$NAME") LANE=$(q "$P_LANE") ALIAS=$(q "$P_SERVER") LLM_PORT=$LLM_PORT INSTANCES=$S_INSTANCES RUNNING=\$HOME/$REMOTE_ROOT/running SECRETS=\$HOME/$REMOTE_ROOT/secrets.env AGENT_PATH=$(agent_path) CFO_ROOT=\$HOME/$REMOTE_ROOT CFO_BUILD_CACHE_MB=$BUILD_MB CFO_CLEAN=$(q "$CLEAN") CFO_CACHE_MB=$(q "${CFO_CACHE_MB:-2048}") CFO_MAIN=$(q "$MAIN") CFO_SETUP=$(q "$SETUP") CFO_GATE=$(q "$GATE") CFO_PROMPT=$(q "$prompt") CFO_MODEL=$(q "$L_MODEL") CFO_AGENT_CMD=$(q "$L_CMD") CFO_COMMIT=$(q "$L_COMMIT") CFO_EMPTY=$EMPTY CFO_EFFORT=$(q "$effort") KILO_MODEL=$(q "$kilo_model") OC_MODEL=$(q "$oc_model") GIT_AUTHOR_NAME=$(q "$AGENT_NAME") GIT_AUTHOR_EMAIL=$(q "$AGENT_EMAIL") GIT_COMMITTER_NAME=$(q "$AGENT_NAME") GIT_COMMITTER_EMAIL=$(q "$AGENT_EMAIL") sh -s" <<'EOF' || { unlock; die "the agent did not start on $P_SERVER"; }
 set -e
 PATH=$AGENT_PATH; export PATH
 proj=$(pwd); work=$(cd work && pwd); mkdir -p tasks "$RUNNING"
@@ -1732,7 +1736,7 @@ fi
 export CFO_EFFORT CFO_TITLE CFO_PROMPT CFO_MODEL CFO_GATE CFO_COMMIT WORK="$proj/scratch/$TASK" CFO_TASK="$TASK" CFO_TASK_FILE="$work/task-$TASK.md" CFO_REPORT="$work/agent-report-$TASK.md"
 # The task's own scratch folder, download caches in the project's folder and a temporary folder named after the run's pid: sweep.sh knows
 # what to remove when it ends, and nothing gathers in the home folder or in /tmp.
-rm -rf "$WORK"; mkdir -p "$WORK" "$proj/cache"; export CFO_ROOT CFO_CACHE_MB CFO_CLEAN
+rm -rf "$WORK"; mkdir -p "$WORK" "$proj/cache"; CFO_PROJ=$proj; export CFO_ROOT CFO_PROJ CFO_CACHE_MB CFO_CLEAN CFO_BUILD_CACHE_MB
 npm_config_cache="$proj/cache/npm"; PIP_CACHE_DIR="$proj/cache/pip"; UV_CACHE_DIR="$proj/cache/uv"; export npm_config_cache PIP_CACHE_DIR UV_CACHE_DIR
 reg="$RUNNING/${PROJECT}__$TASK"
 echo "$LANE $$ $k" > "$reg"
@@ -1745,7 +1749,7 @@ rm -f "$work/agent-gate-$TASK.log"
 # An agent may end with exit 0 and leave nothing: no commits on its pushed branch and no report. That is a failure, whatever
 # its exit code says: $CFO_EMPTY. A report alone is a result (a diagnosis), and so is a branch without a report.
 check="if [ \$rc = 0 ] && [ ! -s '$CFO_REPORT' ] && [ -z \"\$(git --git-dir='$proj/origin.git' rev-list -1 '$CFO_MAIN..refs/heads/agent/$TASK' 2>/dev/null)\" ]; then rc=$CFO_EMPTY; echo 'cfo: the agent ended with exit 0 but pushed no commits and wrote no report'; fi"
-nohup sh -c "TMPDIR=\"\$CFO_ROOT/tmp/\$\$\"; export TMPDIR; mkdir -p \"\$TMPDIR\"; [ -f '$SECRETS' ] && . '$SECRETS'; $CFO_SETUP; $CFO_AGENT_CMD; rc=\$?; $post; $check; cd '$proj'; rm -rf \"\$TMPDIR\"; sh \"\$CFO_ROOT/sweep.sh\" \"\$CFO_ROOT\" '$PROJECT' 1 '$TASK' >/dev/null 2>&1; echo \$rc > '$work/agent-$TASK.end'; date +%s >> '$work/agent-$TASK.end'; rm -f '$reg'" \
+nohup sh -c "TMPDIR=\"\$CFO_ROOT/tmp/\$\$\"; export TMPDIR; mkdir -p \"\$TMPDIR\"; [ -f '$SECRETS' ] && . '$SECRETS'; $CFO_SETUP; eval \"\$(sh \"\$CFO_ROOT/job.sh\" env)\"; $CFO_AGENT_CMD; rc=\$?; $post; $check; cd '$proj'; rm -rf \"\$TMPDIR\"; sh \"\$CFO_ROOT/sweep.sh\" \"\$CFO_ROOT\" '$PROJECT' 1 '$TASK' >/dev/null 2>&1; echo \$rc > '$work/agent-$TASK.end'; date +%s >> '$work/agent-$TASK.end'; rm -f '$reg'" \
   > "$work/agent-$TASK.log" 2>&1 &
 echo "$LANE $! $k" > "$reg"
 echo "agent started: $TASK on $ALIAS, lane $LANE, slot $k${CFO_EFFORT:+, effort $CFO_EFFORT} (server log: $work/agent-$TASK.log)"
@@ -2005,12 +2009,16 @@ cmd_gate() {   # cfo gate — run it here; cfo gate --use STACK — put a ready-
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/cfo-gate.XXXXXX") || exit 1; mkdir -p "$WORK"; export WORK
   tidy_folders new | cut -f2 > "$tmp/before"; mkdir "$tmp/t"
   trap 'gate_clean' EXIT; trap 'exit 130' HUP INT TERM
+  # The same around it as on a server. Its folder is the one of the crew of this machine, when there is one.
+  CFO_ROOT="$HOME/$M_ROOT"; [ -d "$CFO_ROOT/projects" ] || CFO_ROOT="$CONF_DIR/runs"
+  CFO_PROJ="$CFO_ROOT/projects/$NAME"; CFO_BUILD_CACHE_MB=$BUILD_MB; export CFO_ROOT CFO_PROJ CFO_BUILD_CACHE_MB; mkdir -p "$CFO_PROJ"
+  eval "$(sh "$CFO_HOME/server/setup/job.sh" env)"
   TMPDIR="$tmp/t" sh -c "$GATE"
 }
 gate_clean() {
   tidy_folders new | cut -f2 | grep -vxF -f "$tmp/before" | while read -r d; do rm -rf "./$d"; done
   case "$WORK" in "$CONF_DIR/gate/"*) find "$WORK" -mindepth 1 -maxdepth 1 -type d -exec rm -rf {} + ;; esac
-  rm -rf "$tmp"
+  rm -rf "$tmp"; sh "$CFO_HOME/server/setup/sweep.sh" "$CFO_ROOT" "$NAME" 1 >/dev/null
 }
 
 lane_room() {   # lane_room LANE — loads the lane; its slots now in $cap and $free, from the last probe
@@ -2128,12 +2136,13 @@ set -e
 mkdir -p "farm/$ID"; rm -rf "farm/$ID/src"; echo $$ > "farm/$ID/pid"
 # Whatever happens, the checkout, the temporary files and the builds (CLEAN) go; the logs and what the command put in $WORK stay.
 # "ended" in pid tells sweep.sh that this run is over, and that CodeFO may clean it by itself.
-PROJ=$(pwd); FARM=$(pwd)/farm/$ID; TMPDIR=$CFO_ROOT/tmp/$$; mkdir -p "$TMPDIR" cache; export TMPDIR
+PROJ=$(pwd); CFO_PROJ=$PROJ; export CFO_PROJ; FARM=$(pwd)/farm/$ID; TMPDIR=$CFO_ROOT/tmp/$$; mkdir -p "$TMPDIR" cache; export TMPDIR
 trap 'cd "$PROJ"; rm -rf "$FARM/src" "$TMPDIR"; echo ended > "$FARM/pid"; sh "$CFO_ROOT/sweep.sh" "$CFO_ROOT" "$PROJECT" 1 >/dev/null' EXIT; trap 'exit 129' HUP INT TERM PIPE   # PIPE: whoever read the output is gone
 npm_config_cache="$(pwd)/cache/npm"; PIP_CACHE_DIR="$(pwd)/cache/pip"; UV_CACHE_DIR="$(pwd)/cache/uv"; export npm_config_cache PIP_CACHE_DIR UV_CACHE_DIR
 git clone -q --shared origin.git "farm/$ID/src"; cd "farm/$ID/src"; git checkout -q "$REF"
 WORK=$(cd .. && pwd)/work; JOBS=${CFO_JOBS:-$(getconf _NPROCESSORS_ONLN)}; export WORK JOBS; mkdir -p "$WORK"
 eval "$CFO_SETUP"
+eval "$(sh "$CFO_ROOT/job.sh" env)"
 set +e
 start=$(date +%s)
 if [ "$TO" -ge 0 ]; then
@@ -2153,7 +2162,7 @@ farm_push() {   # farm_push REF — put REF on the current server as cfo-farm; p
   else case "$1" in codefo/*) echo "${1#codefo/}" ;; *) die "unknown ref $1" ;; esac; fi
 }
 farm_part() {   # farm_part ALIAS FROM TO REF — runs on the current server; TO=-1 runs the command once
-  rsh_in "cd $PDIR && ID=$(q "$id") REF=$(q "$4") FROM=$2 TO=$3 ALIAS=$(q "$1") J=$(q "$jobs") CFO_ROOT=\$HOME/$REMOTE_ROOT PROJECT=$(q "$NAME") CFO_CLEAN=$(q "$CLEAN") PATH=$(agent_path) CFO_SETUP=$(q "$SETUP") CMD=$(q "$cmd") sh -s" < "$tmp/script"
+  rsh_in "cd $PDIR && ID=$(q "$id") REF=$(q "$4") FROM=$2 TO=$3 ALIAS=$(q "$1") J=$(q "$jobs") CFO_ROOT=\$HOME/$REMOTE_ROOT PROJECT=$(q "$NAME") CFO_BUILD_CACHE_MB=$BUILD_MB CFO_CLEAN=$(q "$CLEAN") PATH=$(agent_path) CFO_SETUP=$(q "$SETUP") CMD=$(q "$cmd") sh -s" < "$tmp/script"
 }
 cmd_farm() {
   load_project

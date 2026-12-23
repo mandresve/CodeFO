@@ -29,6 +29,22 @@ With several servers ([SERVERS.md](SERVERS.md)), a sweep is split over the setup
 their CPUs (or `-j J` each), and every part runs at once. Run *i* is still `run-<i>.log`, on the server that ran
 it; `cfo farm-get <id>` collects them all. A single command runs on the least loaded server, or `--on <alias>`.
 
+## The build cache
+
+Every farm run starts from an empty checkout, and so does every task: without a cache each one compiles everything again. `$CFO_BUILD_CACHE` is a folder
+of the project on each machine that stays between runs and that the farm, the gates and the agents share.
+
+- **ccache** uses it by itself on the machines that have it. CodeFO never installs it without asking: add `ccache 3.0` to `NEEDS`, then `cfo deps`.
+- **Your own scripts** can keep anything there that is slow to make. Name each entry by the content it was made from (source, headers, flags, compiler
+  version), and write it so that several jobs at once never see half of one:
+  ```sh
+  c="$CFO_BUILD_CACHE/$key.o"
+  if [ -f "$c" ] && cp "$c" "$obj"; then touch "$c"; else
+    cc $FLAGS -c "$src" -o "$obj" && cp "$obj" "$CFO_BUILD_CACHE/.$$.$key" && mv "$CFO_BUILD_CACHE/.$$.$key" "$c"; fi
+  ```
+- **Its limit** is `BUILD_CACHE_GB` in `.codefo/config` (5; 0 turns it off). Over it, the files that were touched longest ago go when a run ends.
+  ccache gets half. A copy that fails halfway because its entry was just removed must count as "not there", as above.
+
 ## Good uses
 
 1. **Parallel builds and tests.** Make the project's test build parallel and incremental first, so that each source
