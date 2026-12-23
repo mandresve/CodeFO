@@ -129,13 +129,34 @@ check "two at once end well and break nothing" 'grep -qx done "$T/a" && grep -qx
 N=$(getconf _NPROCESSORS_ONLN)
 see='echo "cores $JOBS $(nproc)"'; export see2="echo inner \$JOBS"
 check "a job alone has them all, and nproc agrees with JOBS" '"$CFO" farm -- "$see" | grep -qx "cores $N $N"'
-"$CFO" farm -- 'touch "$HOME/a"; sleep 6; echo "cores $JOBS"' > "$T/a" & until [ -f "$HOME/a" ]; do sleep 0.2; done
+"$CFO" farm -- 'touch "$HOME/a"; while [ -f "$HOME/a" ]; do sleep 0.2; done' > "$T/a" & until [ -f "$HOME/a" ]; do sleep 0.2; done
 check "two of the captain share them in halves" '"$CFO" farm -- "$see" | grep -qx "cores $((N / 2)) $((N / 2))"'
 J="$CFO_HOME/server/setup/job.sh"; export J; out=$(CFO_ROOT="$HOME/codefo" CFO_PROJ="$S" CFO_PRIO=agent sh "$J" run "$see; sh \"\$J\" run \"\$see2\"; ps -o nice= -p \$\$ | tr -d ' '" 2>&1)
 check "an agent's gets half of the captain's, and goes behind" 'c=$(printf "%s\n" "$out" | sed -n "s/^cores \([0-9]*\) .*/\1/p"); [ "$c" -le $(((N + 2) / 3)) ] && [ "$c" -ge $((N / 3)) ] && printf "%s\n" "$out" | grep -qx 10 && printf "%s\n" "$out" | grep -qx "inner $c"'
-wait; check "when all end nobody holds any" '[ -z "$(ls "$HOME/codefo/cpu" | grep "[0-9]")" ] && [ ! -e "$HOME/codefo/cpu/lock" ]'
+rm "$HOME/a"; wait; check "when all end nobody holds any" '[ -z "$(ls "$HOME/codefo/cpu" | grep "[0-9]")" ] && [ ! -e "$HOME/codefo/cpu/lock" ]'
 echo 2 > "$HOME/codefo/cpu/999999"; check "one that was killed is forgotten" '"$CFO" farm -- "$see" | grep -qx "cores $N $N"'
 CFO_ROOT="$HOME/codefo" CFO_PROJ="$S" sh "$CFO_HOME/server/setup/job.sh" run 'exit 7'; check "the exit code of the command is the job's" "[ $? = 7 ]"
+
+# ---- what already passed ----
+sed "s/^RESULT_CACHE=.*/RESULT_CACHE='farm gate'/" "$T/keep" > .codefo/config
+c='echo ran >> "$HOME/count"; echo "all good"'; n() { wc -l < "$HOME/count" | tr -d ' '; }; : > "$HOME/count"
+"$CFO" farm -- "$c" >/dev/null; out=$("$CFO" farm -- "$c")
+check "the same tree and command run once, and it says so" '[ "$(n)" = 1 ] && printf "%s" "$out" | grep -q "cached: this same tree passed" && printf "%s" "$out" | grep -qx "all good" && printf "%s" "$out" | grep -q "exit 0"'
+check "--fresh runs it" '"$CFO" farm --fresh -- "$c" >/dev/null; [ "$(n)" = 2 ]'
+check "another command, or another environment, runs" '"$CFO" farm -- "$c; true" >/dev/null; [ "$(n)" = 3 ] && sed -i.b "s/^SETUP=.*/SETUP=\"export MODE=x\"/" .codefo/config && "$CFO" farm -- "$c" >/dev/null; [ "$(n)" = 4 ]'
+git commit -q --allow-empty -m same; check "another commit with the same tree does not" '"$CFO" farm -- "$c" | grep -q cached: && [ "$(n)" = 4 ]'
+echo z > z.txt; git add z.txt; git commit -qm z; check "another tree does" '"$CFO" farm -- "$c" >/dev/null; [ "$(n)" = 5 ]'
+f='echo ran >> "$HOME/count"; exit 1'; "$CFO" farm -- "$f" >/dev/null; "$CFO" farm -- "$f" >"$T/o"; check "a failure is never kept" '[ "$(n)" = 7 ] && ! grep -q cached: "$T/o"'
+check "a sweep always runs" '"$CFO" farm --sweep 2 -- "$c" >/dev/null; "$CFO" farm --sweep 2 -- "$c" >/dev/null; [ "$(n)" = 11 ]'
+cp "$T/keep" .codefo/config; "$CFO" farm -- "$c" >/dev/null; "$CFO" farm -- "$c" >/dev/null; check "without RESULT_CACHE everything runs" '[ "$(n)" = 13 ]'
+# The gate: only the tests are kept, the branch is looked at every time.
+sed -e "s/^RESULT_CACHE=.*/RESULT_CACHE=gate/" -e "s/^TEST=.*/TEST='echo ran >> \"\$HOME\/count\"; echo 3 tests'/" "$T/keep" > .codefo/config; git stash list >/dev/null; git add -A; git commit -qm gatecfg
+git checkout -q -b agent/g; "$CFO" gate >/dev/null 2>&1; k=$(n); out=$("$CFO" gate 2>&1)
+check "the gate does not repeat the tests of a tree that passed" '[ "$(n)" = "$k" ] && printf "%s" "$out" | grep -q "cached:"'
+check "but it looks at the branch" 'printf "%s" "$out" | grep -q "branch: agent/g"'
+check "--fresh, and a tree with changes, run them" '"$CFO" gate --fresh >/dev/null 2>&1; [ "$(n)" = $((k + 1)) ] && echo more >> z.txt && "$CFO" gate >/dev/null 2>&1; [ "$(n)" = $((k + 2)) ]'
+git checkout -q z.txt; git checkout -q main
+cp "$T/keep" .codefo/config
 
 # ---- a disk that fills ----
 rm "$T/bin/df"; printf '#!/bin/sh\necho "Filesystem 1024-blocks Used Available Capacity Mounted"; f=$(cat "%s/free"); echo "/dev/x 100 $((100 - f)) $f 1%% /"\n' "$T" > "$T/bin/df"; chmod +x "$T/bin/df"
@@ -165,6 +186,9 @@ git -C "$T/mine" checkout -q VERSION; echo untracked > "$T/mine/note"; conf=$(ca
 check "it brings the new version" 'printf "%s" "$out" | grep -q "CodeFO $old -> 99.0.0" && [ "$("$T/mine/bin/cfo" version)" = 99.0.0 ]'
 check "and the servers' scripts, never their settings or yours" 'tail -1 "$HOME/codefo/llm/status.sh" | grep -q "# new" && [ "$(cat "$HOME/codefo/llm/llm.conf")" = mine ] && [ "$(cat "$CODEFO_CONFIG_DIR/servers/here.conf")" = "$conf" ] && [ -f "$T/mine/note" ]'
 check "a clone of a release, on no branch, updates too" '! git -C "$T/rel" symbolic-ref -q HEAD >/dev/null && "$T/rel/bin/cfo" update >/dev/null 2>&1 && [ "$("$T/rel/bin/cfo" version)" = 99.0.0 ]'
+( cd "$T/up" && echo "# newer" >> templates/gate.sh && git commit -qam v3 ); cp "$CFO_HOME/templates/gate.sh" .codefo/gate.sh; "$T/mine/bin/cfo" update >/dev/null 2>&1
+check "gate --update renews a gate that nobody changed" '"$T/mine/bin/cfo" gate --update >/dev/null && tail -1 .codefo/gate.sh | grep -qx "# newer"'
+echo "# mine" >> .codefo/gate.sh; check "and leaves one with changes" '! "$T/mine/bin/cfo" gate --update >/dev/null 2>&1 && tail -1 .codefo/gate.sh | grep -qx "# mine"'
 rm -rf "$T/mine/.git"; check "a copy that is not a clone gets the way out" '"$T/mine/bin/cfo" update 2>&1 | grep -q "git clone"'
 
 echo "care tests: $pass passed, $fail failed"

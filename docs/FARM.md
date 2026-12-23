@@ -52,6 +52,15 @@ alone has the whole machine. When another starts, they share the cores and the f
 starts counts double than an agent's gate, which also runs with `nice`. More than a quarter as many agents' gates as cores do not run at once: the next one waits (`CFO_MAX_JOBS`).
 On Linux `taskset` enforces it. macOS has nothing like it: there `JOBS` and `nproc` only say it. `CFO_JOBS` sets `JOBS` by hand.
 
+## What already passed
+
+With `RESULT_CACHE='farm gate'` in `.codefo/config` (or only one of them; empty by default), a command that passed is not run again while nothing that could change it did:
+the git tree, the command, the environment variables, the system and the versions of the compilers and tools. You get its log and `cached: this same tree
+passed this command on …`. **Failures are never kept**, a tree with changes that are not committed always runs, and so does a sweep. `cfo farm --fresh` and `cfo gate --fresh`
+run it anyway. What the command left in `$WORK` is not made again, only its log. In the gate this covers `TEST`; the branch and the protected paths are
+checked every time, so keep such checks out of `TEST`. A project from before 0.12 needs `cfo gate --update` once. Leave it off where tests depend on the network, the
+date or the machine's speed, and use `--fresh` for a benchmark.
+
 ## Good uses
 
 1. **Parallel builds and tests.** Make the project's test build parallel and incremental first, so that each source

@@ -23,7 +23,9 @@ else
   else [ -z "$(git status --porcelain --untracked-files=no)" ] || { say "FAIL uncommitted changes"; fail=1; }; fi
 fi
 
-if sh -c "$TEST" > "$WORK/gate-test.log" 2>&1; then
+# CodeFO's runner, when it started this gate, knows whether this same tree already passed (RESULT_CACHE).
+run_test() { if [ -f "${CFO_JOB_SH:-}" ]; then sh "$CFO_JOB_SH" test "$TEST"; else sh -c "$TEST"; fi; }
+if run_test > "$WORK/gate-test.log" 2>&1; then
   say "tests: ok"; tail -n 3 "$WORK/gate-test.log" | sed 's/^/  /'
 else
   say "FAIL tests (full log: $WORK/gate-test.log):"

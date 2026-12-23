@@ -3,7 +3,10 @@
 # this file there. Variables: CFO_ROOT (CodeFO's folder), CFO_PROJ (the project's folder in it).
 #   sh job.sh env      prints the exports of the build cache: CFO_BUILD_CACHE, and ccache's when it is installed
 #   sh job.sh run CMD  runs it with its share of the cores: JOBS and nproc say how many. CFO_PRIO=agent goes behind the captain's
+#   sh job.sh farm CMD | test CMD   the same, for a farm run or for TEST inside the gate; with RESULT_CACHE, what this same tree already
+#                      passed is not run again (CFO_RESULTS: where; CFO_FRESH=1: run it)
 set -u
+case "$0" in /*) CFO_JOB_SH=$0; export CFO_JOB_SH ;; esac   # the gate of the project calls it for TEST
 q() { printf "'%s'" "$(printf %s "$1" | sed "s/'/'\\\\''/g")"; }
 
 # ---- the build cache: one folder per project for its farm runs, gates and agents. sweep.sh keeps it under CFO_BUILD_CACHE_MB, the
@@ -72,9 +75,38 @@ start() {   # start CMD — with its cores, behind the captain's when it is an a
   if [ "${CFO_PRIO:-}" = agent ]; then nice -n 10 sh -c "$1"; else sh -c "$1"; fi
 }
 
+# ---- results: what passed is kept in CFO_PROJ/results/<key>/log. A failure never is. The key is everything that may change the result: the
+# git tree (all of it saved), the command, the variables, the system and the versions of the tools. In doubt it runs.
+sum() { if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi | cut -d' ' -f1; }
+result_key() {   # result_key farm|gate CMD — nothing when the result cannot be kept
+  case " ${CFO_RESULTS:-} " in *" $1 "*) ;; *) return 1 ;; esac
+  tree=$(git rev-parse -q --verify 'HEAD^{tree}') && dirty=$(git status --porcelain 2>/dev/null) && [ -z "$dirty" ] || return 1
+  { echo "1 $1 $tree"; printf '%s\n' "$2"; uname -srm; cat /etc/os-release 2>/dev/null; ls -ldn /usr/lib /usr/lib64 /usr/local/lib 2>/dev/null
+    env | grep -vE '^(CFO_[A-Z_]*|CODEFO_[A-Z_]*|ID|REF|FROM|TO|J|CMD|ALIAS|PROJECT|WORK|JOBS|TMPDIR|PWD|OLDPWD|SHLVL|_|SSH_[A-Z_]*|XDG_SESSION_[A-Z]*|GIT_(AUTHOR|COMMITTER)_[A-Z]*)=' | sed "s|$TMPDIR/cfo-bin[.0-9]*:||g" | LC_ALL=C sort
+    for t in cc c++ ld make cmake ninja rustc cargo node npm python3 java dotnet ruby swift; do command -v "$t" && "$t" --version 2>&1 | head -n 2; done </dev/null
+    if command -v go; then go version; fi; } | sum
+}
+with_results() {   # with_results farm|gate CMD — run it, or print what it printed when it passed. Sets CACHED to when that was
+  CACHED=""; key=$(result_key "$1" "$2") || key=""; r="$CFO_PROJ/results"
+  if [ -n "$key" ] && [ "${CFO_FRESH:-0}" != 1 ] && [ -f "$r/$key/log" ]; then
+    CACHED=$(cat "$r/$key/when"); cat "$r/$key/log"; touch "$r/$key"
+    echo "cached: this same tree passed this command on $CACHED. Nothing was run (--fresh runs it)"; return 0; fi
+  cpu_join
+  [ -n "$key" ] && mkdir -p "$r/.$$" 2>/dev/null && [ -w "$r/.$$" ] || { start "$2"; return; }
+  # Through a file and not a pipe, so that the exit code is the command's.
+  start "$2" > "$r/.$$/log" 2>&1; code=$?
+  cat "$r/.$$/log"
+  if [ $code = 0 ] && [ "$(git rev-parse 'HEAD^{tree}')" = "$tree_was" ]; then
+    tail -c 1000000 "$r/.$$/log" > "$r/.$$/l" && mv "$r/.$$/l" "$r/.$$/log"; date '+%Y-%m-%d %H:%M' > "$r/.$$/when"
+    rm -rf "${r:?}/$key"; mv "$r/.$$" "$r/$key" 2>/dev/null; fi
+  rm -rf "$r/.$$"; return $code
+}
+
 TMPDIR=${TMPDIR:-/tmp}
 case "${1:-}" in
   env) cache_env ;;
   run) cpu_join; start "$2" ;;
-  *) echo "usage: job.sh env | run CMD" >&2; exit 2 ;;
+  farm) tree_was=$(git rev-parse 'HEAD^{tree}' 2>/dev/null); with_results farm "$2" ;;
+  test) tree_was=$(git rev-parse 'HEAD^{tree}' 2>/dev/null); with_results gate "$2" ;;
+  *) echo "usage: job.sh env | run CMD | farm CMD | test CMD" >&2; exit 2 ;;
 esac

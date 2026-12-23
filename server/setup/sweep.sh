@@ -81,6 +81,8 @@ prune() {   # keep build-cache under its limit: the oldest files go, down to 90%
     END { if (s > max) for (i = 1; i <= NR && s > max * 0.9; i++) { print f[i]; s -= b[i] } }' "$list" | while read -r x; do rm -f "$x"; done
   find build-cache -mindepth 1 -path build-cache/ccache -prune -o -type d -empty -mmin +60 -exec rmdir {} + 2>/dev/null
 }
+# Results that nobody asked for in two weeks (job.sh). They are small: a log each.
+if [ "$do" != 0 ] && [ -d results ] && [ ! -L results ]; then find results -mindepth 1 -maxdepth 1 -type d -mtime +14 -exec rm -rf {} +; fi
 if [ "$do" != 0 ] && [ -d build-cache ] && [ ! -L build-cache ]; then
   [ -z "$(find build-cache.lock -maxdepth 0 -mmin +10 2>/dev/null)" ] || rmdir build-cache.lock
   if mkdir build-cache.lock 2>/dev/null; then list="build-cache.lock.list"; prune; rm -f "$list"; rmdir build-cache.lock; fi
