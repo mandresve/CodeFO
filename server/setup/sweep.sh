@@ -35,7 +35,7 @@ inside() {   # inside BASE PATH — a real path below BASE, with no link on the 
 cleans="cmake-*"
 set -f; for c in ${CFO_CLEAN:-}; do case "$c" in /*|-*|.|./*|*..*|*[!A-Za-z0-9._/*?-]*) echo "sweep.sh: CLEAN: '$c' is not a path inside \$WORK: skipped" >&2 ;; *) cleans="$cleans ${c%/}" ;; esac; done; set +f
 clean_run() {   # clean_run farm/ID
-  for x in "$1/src"; do take "$1" "$x"; done
+  take "$1" "$1/src"
   [ -d "$1/work" ] && [ ! -L "$1/work" ] || return 0
   for c in $cleans_run; do take "$1" "$c"; done
 }
