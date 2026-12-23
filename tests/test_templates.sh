@@ -10,6 +10,7 @@ T=$(cd "$(mktemp -d "${TMPDIR:-/tmp}/cfo-templates.XXXXXX")" && pwd -P)
 trap 'rm -rf "$T"' EXIT
 REAL_PATH=$PATH; REAL_HOME=$HOME
 unset LC_ALL LC_MESSAGES LANG; export CFO_NO_MODEL=1   # a real GPU and its model are not for the tests
+export CFO_NO_DEPS=1   # nothing is installed by the tests
 export HOME="$T/home" CODEFO_CONFIG_DIR="$T/home/.config/codefo" GIT_CONFIG_NOSYSTEM=1 CFO_INTERACTIVE=no CFO_TOOLS=''
 export PATH="$T/bin:/usr/bin:/bin:/usr/sbin:/sbin" CFO_SYSTEM_BIN=/nonexistent
 mkdir -p "$HOME" "$T/bin"; git config --global user.name tester; git config --global user.email tester@example.invalid
@@ -95,7 +96,7 @@ new House.App; out=$("$CFO" init --yes --template mine 2>&1)
 check "its own CLAUDE.md wins" '[ "$(cat CLAUDE.md)" = "# house rules for House.App" ]'
 check "names with spaces, modes and binary files are kept; what is not a key stays" '[ "$("./run me.sh")" = "house-app @OTHER@ a@b.c" ] && cmp -s logo.bin "$M/files/logo.bin" && git ls-files | grep -q "run me.sh"'
 check "TEST, SETUP and .gitignore come from it" 'grep -q "^TEST=.true.$" .codefo/config && grep -q "^SETUP=.\. \./env.$" .codefo/config && grep -qx out/ .gitignore'
-check "a program that is old or missing is said, and nothing stops" 'printf "%s" "$out" | grep -q "node 10.24, and this template needs 20.5" && printf "%s" "$out" | grep -q "no nothere, and this template needs 1.0"'
+check "a program that is old or missing is said, and nothing stops" 'printf "%s" "$out" | grep -q "node 10.24, and this project needs 20.5" && printf "%s" "$out" | grep -q "no nothere, and this project needs 1.0"'
 check "and it says how to install it with what the machine has" 'printf "%s" "$out" | grep "no nothere" | grep -Eq "brew install nothere|sudo (apt|dnf) install nothere|install nothere there"'
 printf '#!/bin/sh\necho v20.10.1\n' > "$T/bin/node"; new newer
 check "20.10 is newer than 20.5" '! "$CFO" init --yes --template mine 2>&1 | grep -q "node 20"'

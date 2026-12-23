@@ -7,6 +7,7 @@ CFO="$CFO_HOME/bin/cfo"
 T=$(cd "$(mktemp -d "${TMPDIR:-/tmp}/cfo-tools.XXXXXX")" && pwd -P)
 trap 'rm -rf "$T"' EXIT
 unset LC_ALL LC_MESSAGES LANG; export CFO_NO_MODEL=1   # a real GPU and its model are not for the tests
+export CFO_NO_DEPS=1   # nothing is installed by the tests
 export HOME="$T/home dir" CODEFO_CONFIG_DIR="$T/home dir/.config/codefo" GIT_CONFIG_NOSYSTEM=1 CFO_INTERACTIVE=no
 export PATH="$T/bin:/usr/bin:/bin:/usr/sbin:/sbin" CFO_SYSTEM_BIN=/nonexistent
 unset CFO_TOOLS CLAUDE_CONFIG_DIR

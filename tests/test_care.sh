@@ -1,0 +1,115 @@
+#!/bin/sh
+# What a project needs is installed, what runs leave behind goes, and CodeFO updates itself. A throwaway HOME, a local "server" and
+# fake downloads; no network.
+#   sh tests/test_care.sh
+set -u
+CFO_HOME=$(cd "$(dirname "$0")/.." && pwd)
+T=$(cd "$(mktemp -d "${TMPDIR:-/tmp}/cfo-care.XXXXXX")" && pwd -P)
+trap 'rm -rf "$T"' EXIT
+unset LC_ALL LC_MESSAGES LANG WORK; export CFO_NO_MODEL=1
+export HOME="$T/home" CODEFO_CONFIG_DIR="$T/home/.config/codefo" GIT_CONFIG_NOSYSTEM=1 CFO_INTERACTIVE=no CFO_TOOLS=''
+mkdir -p "$HOME" "$T/bin" "$T/tmp"; export TMPDIR="$T/tmp"
+# A PATH with the system's tools but never its node: /usr/bin has one on some Linux machines.
+for d in /usr/bin /bin /usr/sbin /sbin; do for f in "$d"/*; do case "${f##*/}" in node|npm|npx|nodejs|brew|apt|dnf|sudo) ;; *) [ -e "$T/bin/${f##*/}" ] || ln -s "$f" "$T/bin/${f##*/}" ;; esac; done; done
+export PATH="$T/bin" CFO_SYSTEM_BIN=/nonexistent
+git config --global user.name tester; git config --global user.email tester@example.invalid; git config --global init.defaultBranch main
+git config --global protocol.file.allow always; git config --global maintenance.auto false; git config --global gc.auto 0
+pass=0; fail=0
+check() { if eval "$2"; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: $1"; fi; }
+sum() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
+CFO="$CFO_HOME/bin/cfo"; NODE="$HOME/codefo/node/bin/node"; S="$HOME/codefo/projects/web"
+
+# ---- Node: the newest LTS line that runs, checked ----
+os=$(uname -s | tr 'A-Z' 'a-z'); case "$(uname -m)" in x86_64|amd64) cpu=x64 ;; *) cpu=arm64 ;; esac
+D="$T/dist"; mkdir -p "$D"; export CFO_NODE_DIST="file://$D"
+printf 'version\tdate\tfiles\tnpm\tlts\tsecurity\nv27.1.0\tx\tx\t1\t-\tx\nv26.3.0\tx\tx\t1\tNew\tx\nv24.9.0\tx\tx\t1\tMid\tx\nv24.8.0\tx\tx\t1\tMid\tx\nv18.1.0\tx\tx\t1\tOld\tx\n' > "$D/index.tab"
+dist() {   # dist VERSION EXIT
+  n="node-v$1-$os-$cpu"; mkdir -p "$T/m/$n/bin" "$D/v$1"
+  printf '#!/bin/sh\necho v%s; exit %s\n' "$1" "$2" > "$T/m/$n/bin/node"; printf '#!/bin/sh\necho 11.2.0\n' > "$T/m/$n/bin/npm"; cp "$T/m/$n/bin/npm" "$T/m/$n/bin/npx"
+  chmod +x "$T/m/$n/bin/"*; tar czf "$D/v$1/$n.tar.gz" -C "$T/m" "$n"; echo "$(sum "$D/v$1/$n.tar.gz")  $n.tar.gz" > "$D/v$1/SHASUMS256.txt"
+}
+dist 26.3.0 1; dist 24.9.0 0; dist 18.1.0 0
+"$CFO" server add here local >/dev/null
+mkdir "$T/web"; cd "$T/web" || exit 1; git init -q
+echo '{"name":"web","engines":{"node":">=20.5"},"scripts":{"test":"true"}}' > package.json; printf 'build/\nnode_modules/\n__pycache__/\n*.o\n' > .gitignore; git add -A; git commit -qm init
+out=$(CFO_NO_DEPS=1 "$CFO" deps 2>&1); rc=$?
+check "with --check or CFO_NO_DEPS nothing is installed, and it fails" '[ $rc != 0 ] && [ ! -e "$NODE" ] && printf "%s" "$out" | grep -q "no .codefo/config"'
+cp "$D/v24.9.0/SHASUMS256.txt" "$T/sums"; sed 's/^..../0000/' "$T/sums" > "$D/v24.9.0/SHASUMS256.txt"
+out=$(sh "$CFO_HOME/server/setup/get.sh" node "$T/x/node" 20.5 2>&1); rc=$?
+check "a download that does not match is refused, and leaves nothing" '[ $rc != 0 ] && printf "%s" "$out" | grep -q "SHA-256" && [ -z "$(ls -A "$T/x")" ]'
+cp "$T/sums" "$D/v24.9.0/SHASUMS256.txt"
+check "no version is new enough: it says so" '! sh "$CFO_HOME/server/setup/get.sh" node "$T/x/node" 40.0 2>/dev/null'
+out=$("$CFO" init --yes --test true 2>&1)
+check "init on a project that has code installs Node: the newest LTS that runs here" '[ "$("$NODE" --version)" = v24.9.0 ] && printf "%s" "$out" | grep -q "installing Node on this machine"'
+check "and leaves it for the captain, who had none" '[ "$("$HOME/.local/bin/npm" --version)" = 11.2.0 ]'
+check "nothing is left of the download" '[ "$(ls "$HOME/codefo" | grep -c "node.new")" = 0 ]'
+check "deps has nothing more to do" '"$CFO" deps | grep -q "everything it needs is there" && "$CFO" deps | grep -q "needs: node 20.5,npm 6.0"'
+check "the farm finds that Node" '"$CFO" farm -- "node --version" | grep -q "v24.9.0"'
+sleep 1; check "a run whose reader goes away cleans up too" '[ -z "$(ls -d "$S"/farm/*/src 2>/dev/null)" ] && [ -z "$(ls "$HOME/codefo/tmp")" ]'
+rm -rf "$HOME/codefo/node"; echo "NEEDS='node 20.5, nothere 3.1'" >> .codefo/config; out=$("$CFO" deps --check 2>&1)
+check "--check only says" '[ ! -e "$NODE" ] && printf "%s" "$out" | grep -q "no node, and this project needs 20.5"'
+out=$("$CFO" deps 2>&1); rc=$?
+check "NEEDS of the config wins; what cannot be installed is said, the rest is" '[ $rc = 1 ] && [ -x "$NODE" ] && printf "%s" "$out" | grep -q "no nothere, and this project needs 3.1"'
+check "doctor says it too, and installs nothing" 'rm -rf "$HOME/codefo/node"; "$CFO" doctor 2>&1 | grep -q "no node" && [ ! -e "$NODE" ]'
+sed -i.b '/nothere/d' .codefo/config; rm .codefo/config.b; "$CFO" deps >/dev/null 2>&1; git add -A; git commit -qm cfo -q
+
+# ---- what a task leaves ----
+cat > "$HOME/agent.sh" <<'E2'
+mkdir -p build node_modules/x "$WORK/cmake-1"; echo o > build/o; echo m > node_modules/x/m; echo k > "$WORK/cmake-1/k"; echo ok > "$WORK/t.log"; echo j > "$TMPDIR/junk"
+echo "$TMPDIR" > "$HOME/tmpdir"; echo "$npm_config_cache" > "$HOME/npmcache"; ls "$S_OLD" > "$HOME/seen" 2>&1
+echo "$CFO_TASK" > "made-$CFO_TASK.txt"; echo unsaved > note.txt; git add made-*; git commit -qm work; git push -q origin "agent/$CFO_TASK"; echo report > "$CFO_REPORT"; sleep "${NAP:-0}"
+E2
+"$CFO" lane add w --local --cmd "S_OLD=$S/tasks/old/build sh $HOME/agent.sh" --slots 3 >/dev/null; "$CFO" lane add slow --local --cmd "NAP=30 sh $HOME/agent.sh" --slots 3 >/dev/null
+sed -i.b "s/^LANES=.*/LANES='w slow'/" .codefo/config; rm .codefo/config.b
+for t in one slow; do printf '# Task `%s`: x\n\nSize: small\n' $t > .codefo/tasks/$t.md; done; git add -A; git commit -qm specs; "$CFO" sync >/dev/null
+# What an older CodeFO, or a run that was cut, left: a worktree with builds, a farm checkout, temporary files, a build folder.
+git -C "$S/repo" worktree add -q -b agent/old "$S/tasks/old"; mkdir "$S/tasks/old/build"; dd if=/dev/zero of="$S/tasks/old/build/big" bs=1024 count=3000 2>/dev/null; echo mine > "$S/tasks/old/new.txt"
+mkdir -p "$S/farm/cut/src" "$S/work/cmake-9" "$HOME/codefo/tmp/999999" "$S/tasks/nogit/build"; echo 999999 > "$S/farm/cut/pid"; echo l > "$S/farm/cut/run.log"; echo l > "$S/work/agent-old.log"
+before=$(find "$S" -type f | grep -v '\.git/' | sort | cksum); out=$("$CFO" tidy)
+check "tidy says what the runs left and removes nothing" 'printf "%s" "$out" | grep -q "on here: caches and builds of runs that ended, .* would be removed" && [ "$(find "$S" -type f | grep -v "\.git/" | sort | cksum)" = "$before" ]'
+out=$("$CFO" run slow --lane slow); sleep 1
+"$CFO" run one --lane w >/dev/null; "$CFO" wait one --poll 1 >/dev/null
+check "before a run the leftovers go, and it says how much" 'printf "%s" "$out" | grep -q "cleaned 2 MB of earlier runs on here" && grep -qi "no such" "$HOME/seen" && [ ! -e "$S/farm/cut/src" ] && [ ! -e "$S/work/cmake-9" ] && [ ! -e "$HOME/codefo/tmp/999999" ]'
+check "logs, files that are not ignored and folders without git stay" '[ -f "$S/farm/cut/run.log" ] && [ -f "$S/work/agent-old.log" ] && [ -f "$S/tasks/old/new.txt" ] && [ -d "$S/tasks/nogit/build" ]'
+check "a task that ended leaves no builds, dependencies or temporary files" '[ ! -e "$S/tasks/one/build" ] && [ ! -e "$S/tasks/one/node_modules" ] && [ ! -e "$S/scratch/one/cmake-1" ] && [ ! -e "$(cat "$HOME/tmpdir")" ]'
+check "and keeps its work, its log and its report" '[ -f "$S/tasks/one/made-one.txt" ] && [ -f "$S/tasks/one/note.txt" ] && [ -f "$S/scratch/one/t.log" ] && [ -s "$S/work/agent-report-one.md" ]'
+check "a task still at work is not touched" '[ -f "$S/tasks/slow/build/o" ] && [ -f "$S/scratch/slow/cmake-1/k" ] && [ -n "$(ls "$HOME/codefo/tmp")" ]'
+check "downloads go to the project's cache" '[ "$(cat "$HOME/npmcache")" = "$S/cache/npm" ]'
+dd if=/dev/zero of="$S/cache/big" bs=1024 count=2000 2>/dev/null; CFO_CACHE_MB=1 "$CFO" farm -- true >/dev/null
+check "the cache stays while something runs" '[ -f "$S/cache/big" ]'
+"$CFO" stop slow >/dev/null
+check "a stopped task is cleaned" '[ ! -e "$S/tasks/slow/build" ] && [ ! -e "$S/scratch/slow/cmake-1" ]'
+"$CFO" farm -- true >/dev/null; check "a cache under the limit stays" '[ -f "$S/cache/big" ]'
+CFO_CACHE_MB=1 "$CFO" farm -- true >/dev/null; check "one over it goes" '[ ! -e "$S/cache/big" ]'
+
+# ---- the farm ----
+out=$("$CFO" farm -- 'echo j > "$TMPDIR/j"; mkdir "$WORK/cmake-2"; echo r > "$WORK/result"; echo $TMPDIR; exit 3'); id=$(printf '%s\n' "$out" | sed -n 's/^farm \([^ ]*\) .*/\1/p')
+check "a farm run that fails leaves its log and results, and nothing else" 'printf "%s" "$out" | grep -q "exit 3" && [ "$(cd "$S/farm/$id" && find . -type f | sort | tr "\n" " ")" = "./run.log ./work/result " ] && [ ! -e "$S/farm/$id/work/cmake-2" ] && [ ! -e "$(head -1 "$S/farm/$id/run.log")" ]'
+git add -A; git commit -qm x -q --allow-empty; sed "s/^SETUP=.*/SETUP='exit 7'/" .codefo/config > "$T/c"; cp .codefo/config "$T/keep"; cp "$T/c" .codefo/config
+"$CFO" farm -- true >/dev/null 2>&1; cp "$T/keep" .codefo/config
+check "nor one whose SETUP fails" '[ -z "$(ls -d "$S"/farm/*/src 2>/dev/null)" ]'
+
+# ---- the gate on the captain's machine ----
+mkdir build; echo mine > build/mine; mkdir sub
+printf '%s\n' 'mkdir -p sub/__pycache__ node_modules "$WORK/cmake-3"; echo p > sub/__pycache__/p; echo n > node_modules/n; echo j > "$TMPDIR/j"; echo l > "$WORK/t.log"; exit 5' > gate-test.sh
+sed "s/^GATE=.*/GATE='sh gate-test.sh'/" "$T/keep" > .codefo/config; "$CFO" gate; rc=$?
+W="$CODEFO_CONFIG_DIR/gate/web"
+check "cfo gate gives the gate's result" '[ $rc = 5 ]'
+check "it removes the caches it made, not what was there, nor dependencies" '[ ! -e sub/__pycache__ ] && [ -f build/mine ] && [ -f node_modules/n ]'
+check "its log stays, its builds and temporary files do not" '[ -f "$W/t.log" ] && [ ! -e "$W/cmake-3" ] && [ -z "$(ls "$TMPDIR")" ]'
+
+# ---- cfo update ----
+mkdir "$T/up"; cp -R "$CFO_HOME/bin" "$CFO_HOME/server" "$CFO_HOME/templates" "$CFO_HOME/skills" "$CFO_HOME/VERSION" "$T/up"
+( cd "$T/up" && git init -q && git add -A && git commit -qm v1 ); git -C "$T/up" tag v1; git clone -q "$T/up" "$T/mine"; git clone -q --branch v1 "$T/up" "$T/rel" 2>/dev/null; old=$(cat "$T/mine/VERSION")
+check "with nothing new it says so" '"$T/mine/bin/cfo" update | grep -q "no newer version"'
+mkdir -p "$HOME/codefo/llm"; echo mine > "$HOME/codefo/llm/llm.conf"
+( cd "$T/up" && echo 99.0.0 > VERSION && echo "# new" >> server/llm/status.sh && git commit -qam v2 )
+echo x >> "$T/mine/VERSION"; check "it does not touch a copy with changes" '! "$T/mine/bin/cfo" update >/dev/null 2>&1 && [ "$(tail -1 "$T/mine/VERSION")" = x ]'
+git -C "$T/mine" checkout -q VERSION; echo untracked > "$T/mine/note"; conf=$(cat "$CODEFO_CONFIG_DIR/servers/here.conf"); out=$("$T/mine/bin/cfo" update 2>&1)
+check "it brings the new version" 'printf "%s" "$out" | grep -q "CodeFO $old -> 99.0.0" && [ "$("$T/mine/bin/cfo" version)" = 99.0.0 ]'
+check "and the servers' scripts, never their settings or yours" 'tail -1 "$HOME/codefo/llm/status.sh" | grep -q "# new" && [ "$(cat "$HOME/codefo/llm/llm.conf")" = mine ] && [ "$(cat "$CODEFO_CONFIG_DIR/servers/here.conf")" = "$conf" ] && [ -f "$T/mine/note" ]'
+check "a clone of a release, on no branch, updates too" '! git -C "$T/rel" symbolic-ref -q HEAD >/dev/null && "$T/rel/bin/cfo" update >/dev/null 2>&1 && [ "$("$T/rel/bin/cfo" version)" = 99.0.0 ]'
+rm -rf "$T/mine/.git"; check "a copy that is not a clone gets the way out" '"$T/mine/bin/cfo" update 2>&1 | grep -q "git clone"'
+
+echo "care tests: $pass passed, $fail failed"
+[ "$fail" -eq 0 ]

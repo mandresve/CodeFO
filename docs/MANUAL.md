@@ -167,6 +167,26 @@ cfo install-skill      # links ~/.claude/skills/codefo
 ```
 After this, Claude Code knows CodeFO in every project. Say "use CodeFO for this", or run `/codefo`.
 
+### 3.5 Update CodeFO
+```sh
+cfo update
+```
+It brings the newest version from GitHub into the folder where you cloned it, and copies its scripts to every server that has them.
+**From a version before 0.11**, which has no `cfo update`, do this once (use your folder if it is not `~/CodeFO`):
+```sh
+cd ~/CodeFO
+git checkout main      # a clone of a release (--branch v0.10.0) is on no branch
+git pull --ff-only
+bin/cfo update         # the servers' scripts
+```
+Then, in each project: `cfo deps` installs what is missing, here and on its servers. `cfo version` says which one you have, and `cfo doctor` checks the rest.
+
+- **What stays as it was:** `~/.config/codefo` (settings, servers, lanes, history), `llm.conf`, the models, and every project with its `.codefo/`.
+- **"CodeFO has changes of yours":** you edited its files. `git -C ~/CodeFO stash`, then `cfo update`; `git -C ~/CodeFO stash pop` brings them back.
+- **"is not a git clone":** you downloaded a zip. Move that folder away and clone again in the same place; your settings are not in it.
+- **A server that was off:** run `cfo update` again when it is back.
+- **Tasks that are running** go on; the new version is used from the next command.
+
 ## 4. Your first project
 
 Starting from an empty folder? `cfo init` asks what you want to build and gives you a project that runs, with its first tasks: [TEMPLATES.md](TEMPLATES.md).
@@ -220,6 +240,18 @@ Before you delegate, check that the tests really pass on the server:
 ```sh
 cfo farm -- 'sh -c "$TEST"'      # or write the command out
 ```
+
+**What it needs to run.** `cfo init` checks it on your machine and on each server, and installs what is missing or too old; `cfo deps` does it again
+(on a new machine, or after adding a server), and `cfo deps --check` only says. The list is `NEEDS` in `.codefo/config`, for example `NEEDS='node 22.0, cmake 3.16'`;
+when it is empty, CodeFO finds it from the files (`package.json`, `Cargo.toml`, `CMakeLists.txt`…).
+
+| Program | How |
+|---|---|
+| Node and npm | the newest LTS, from nodejs.org with its SHA-256 checked, in `~/codefo/node`: no root, and it goes before another Node only for CodeFO's runs |
+| pnpm, yarn | with npm, in that same folder |
+| Others (Python, CMake, a compiler…) | Homebrew, apt or dnf, after your yes (`--yes` counts). On a server only if `sudo` asks for no password; if not, it tells you the command |
+
+`--no-deps` leaves everything as it is.
 
 ### 4.1 Ponytail and Graphify
 Both save the captain's tokens and are on in every project (`TOOLS` in `.codefo/config`; `TOOLS=''` or `cfo init --no-tools` turns them off).
@@ -293,7 +325,8 @@ If a task fails twice, write it yourself and make the next spec smaller.
   who is best for that task.
 - **Maintain.**
   - After a server reboot, `cfo run` restarts the model by itself, or run `cfo server up`.
-  - Delete old runs in `~/codefo/projects/*/farm/`.
+  - Nothing to clean by hand: each run removes its own leftovers (7.6). `cfo tidy --yes` also takes farm logs over 14 days old.
+  - Update CodeFO with `cfo update` (3.5).
   - Update llama.cpp with `build-llama.sh`, then `restart.sh`.
 
 ## 7. Other setups
@@ -342,12 +375,19 @@ Register each server with `cfo server add <alias> user@host [--gpus N]`, then de
 over every server's CPUs. See [SERVERS.md](SERVERS.md).
 
 ### 7.6 Keeping a project tidy
-What a project leaves behind costs space, and tokens each time somebody reads it. `cfo tidy` shows what it would do and changes nothing; `cfo tidy --yes` does it:
+**By itself, on every run.** Before and after each task and farm run, CodeFO removes from that machine what ended runs left: builds, `node_modules` and everything git ignores in a
+task's worktree, build folders in `$WORK`, temporary files (each run has its own `TMPDIR`) and farm checkouts, also those of runs that were cut. Before a run it says how much it cleaned, from 1 MB.
+What npm, pip and uv download is kept once per project, so that tests start fast, and deleted when it passes 2 GB (`CFO_CACHE_MB` changes that). `cfo gate`, on your machine,
+removes its temporary files and the build folders that were not there before it; your own builds and `node_modules` stay. Branches, reports, logs and tasks at work are never touched.
+**So a task delivers only what it commits:** a result that git ignores has to go to a file under 1 MB, or a `.log`, in `$WORK`.
+
+**When you ask.** What a project leaves behind costs space, and tokens each time somebody reads it. `cfo tidy` shows what it would do and changes nothing; `cfo tidy --yes` does it:
 
 | What | What happens |
 |---|---|
 | Specs of merged tasks | one line each in `.codefo/tasks/DONE.md`, with the command to see the whole text, which git keeps |
 | Folders made by builds, ignored by git and unused for 14 days | removed. `--deep`: also the recent ones, and dependencies (`node_modules`, `.venv`) |
+| On the servers: what ended runs left (above) | removed now |
 | On the servers: worktrees and branches of merged tasks, farm runs over 14 days old | removed. Reports stay |
 | Copies made by `cfo find --get`, over 30 days old | removed |
 | Documents that nothing links to, or very long | **never removed by the script:** it writes the task `tidy-docs`, the crew compacts them and you review the diff |
@@ -380,7 +420,7 @@ captain uses the same commands.
 | `Graphify was not installed` | It needs Python 3.11.5 to 3.14, or `uv`, and a network. Install one (`brew install uv`) and run `cfo tools` |
 | `nobody to run agents yet` | This machine is enough: `cfo start --local`. Without a crew `cfo plan` still gives the order of the tasks, and `cfo done <task>` marks yours |
 | `git: cannot push to …` | The line says why: the key, the login, the address or the permission. Try again with `cfo git` |
-| `this machine has no X, and this template needs …` | Install it with the command it says. If it is in a place of its own, set `SETUP` in `.codefo/config` |
+| `this machine has no X, and this project needs …` | CodeFO could not install it: run `cfo deps` to see why, or the command it says. If it is in a place of its own, set `SETUP` in `.codefo/config` |
 | `cfo: command not found` | The link isn't on `PATH`. Run `ln -s <CodeFO>/bin/cfo ~/.local/bin/cfo` |
 
 ## 9. Uninstall

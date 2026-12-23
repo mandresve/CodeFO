@@ -7,6 +7,7 @@ CFO="$CFO_HOME/bin/cfo"
 T=$(cd "$(mktemp -d "${TMPDIR:-/tmp}/cfo-tidy.XXXXXX")" && pwd -P)
 trap 'rm -rf "$T"' EXIT
 unset LC_ALL LC_MESSAGES LANG; export CFO_NO_MODEL=1   # a real GPU and its model are not for the tests
+export CFO_NO_DEPS=1   # nothing is installed by the tests
 export HOME="$T/home" CODEFO_CONFIG_DIR="$T/home/.config/codefo" GIT_CONFIG_NOSYSTEM=1 CFO_INTERACTIVE=no CFO_TOOLS=''
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin CFO_SYSTEM_BIN=/nonexistent
 mkdir -p "$HOME"; git config --global user.name tester; git config --global user.email tester@example.invalid

@@ -131,9 +131,10 @@ free slots, each lane's record, the farm's CPUs, the specs that are ready and th
 `cfo help` lists them. The ones you use every task: `plan`, `crew`, `rate`, `run`, `queue`, `wait` (background), `status`, `fetch`, `merge`,
 `map`, `farm`, `servers`, `ledger` (history with durations; `ledger report` adds it up: use it to size tasks and to tell the user what delegation costs). For a new project: `templates`, `init --template`,
 `git`, `find`, `skill`. A task you did yourself: `done`. To care for a project: `tidy`, `dna`; for a server's model: `model`.
+`deps` installs what the project needs (Node…) here and on the servers: run it when a test fails because a program is missing. `update` brings the newest CodeFO. Runs clean up after themselves: never do it by hand over ssh.
 
 ## Working on CodeFO itself
 
 POSIX sh only (macOS and Linux), English everywhere. Every change keeps `sh tests/test_cfo.sh`, `test_start.sh`, `test_multi.sh`, `test_tools.sh`, `test_gates.sh`,
-`test_model.sh`, `test_tidy.sh` and `test_templates.sh` green (at most two at once: they time out on a busy machine); add a check
+`test_model.sh`, `test_tidy.sh`, `test_care.sh` and `test_templates.sh` green (at most two at once: they time out on a busy machine); add a check
 there for new behaviour. Docs move with the code. Keep the CLI one file.

@@ -82,7 +82,7 @@ A `CLAUDE.md`, `AGENTS.md`, `docs/DNA.md` or `docs/BRIEF.md` inside `files/` rep
 | `TITLE` | the line in the list |
 | `TEST` | the command that runs the tests, on any machine |
 | `SETUP` | shell to run before it, when it needs any |
-| `NEEDS` | programs and their oldest version, `python3 3.9, node 20`. Each must answer `--version` |
+| `NEEDS` | programs and their oldest version, `python3 3.9, node 20`. Each must answer `--version`. `cfo init` installs what is missing and copies the list to `.codefo/config` |
 | `IGNORE` | lines for `.gitignore`, separated by spaces |
 | `QUESTIONS` | `KEY|default|question`, a line each. The answer is one word that code can use |
 | `BADGES` | more badges for the README, `React 19, SQLite 3`; those of `NEEDS` come by themselves |

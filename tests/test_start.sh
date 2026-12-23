@@ -8,6 +8,7 @@ CFO="$CFO_HOME/bin/cfo"
 T=$(cd "$(mktemp -d "${TMPDIR:-/tmp}/cfo-start.XXXXXX")" && pwd -P)
 trap 'rm -rf "$T"' EXIT
 unset LC_ALL LC_MESSAGES LANG; export CFO_NO_MODEL=1   # a real GPU and its model are not for the tests
+export CFO_NO_DEPS=1   # nothing is installed by the tests
 export HOME="$T/home" CODEFO_CONFIG_DIR="$T/home/.config/codefo" GIT_CONFIG_NOSYSTEM=1 CFO_INTERACTIVE=no
 export CFO_TOOLS=''   # Ponytail and Graphify have their own tests: test_tools.sh
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin CFO_SYSTEM_BIN=/nonexistent   # not the agents of the machine that runs this

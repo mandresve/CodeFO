@@ -8,6 +8,7 @@ T=$(cd "$(mktemp -d "${TMPDIR:-/tmp}/cfo-model.XXXXXX")" && pwd -P)
 trap 'sh "$T/home/codefo/llm/stop.sh" >/dev/null 2>&1; rm -rf "$T"' EXIT
 unset LC_ALL LC_MESSAGES LANG CFO_NO_MODEL
 mkdir -p "$T/cfo" "$T/bin" "$T/home"; cp -R "$SRC/bin" "$SRC/server" "$SRC/templates" "$SRC/skills" "$SRC/VERSION" "$SRC/CLAUDE.md" "$T/cfo/"; CFO="$T/cfo/bin/cfo"
+export CFO_NO_DEPS=1   # nothing is installed by the tests
 export HOME="$T/home" CODEFO_CONFIG_DIR="$T/home/.config/codefo" GIT_CONFIG_NOSYSTEM=1 CFO_INTERACTIVE=no CFO_TOOLS='' CFO_TICK=1 JOBS=1 TT="$T"
 PORT=$((20000 + $$ % 20000)); export PATH="$T/bin:/usr/bin:/bin:/usr/sbin:/sbin" CFO_SYSTEM_BIN=/nonexistent
 git config --global user.name tester; git config --global user.email tester@example.invalid

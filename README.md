@@ -10,7 +10,7 @@
   <img src="https://img.shields.io/badge/local%20LLM-llama.cpp%20%C2%B7%20Ollama%20%C2%B7%20LM%20Studio-b06bff?style=flat-square" alt="Local LLM">
   <img src="https://img.shields.io/badge/crew-Kilo%20%C2%B7%20Codex%20%C2%B7%20Claude%20Code-f0a020?style=flat-square" alt="Crew agents">
   <img src="https://img.shields.io/badge/tests-400%2B%20passing-2ea043?style=flat-square" alt="Tests">
-  <img src="https://img.shields.io/badge/version-0.10.0-555?style=flat-square" alt="Version">
+  <img src="https://img.shields.io/badge/version-0.11.0-555?style=flat-square" alt="Version">
 </p>
 
 <p align="center">
@@ -106,6 +106,19 @@ cfo merge add-search                         # review, run your full checks, com
 `cfo start` needs no GPU and no account: it can set up this machine with a free model. It explains each step, asks before
 any code goes to a provider, and can be run again to add servers or crew. In another project, `cfo init` is enough:
 with no git it offers to set it up, leaving secrets and huge files out.
+
+**What a project needs is installed for you.** `cfo start` and `cfo init` look for it on your machine and on each server: Node goes into CodeFO's own
+folder, without root; other programs through the package manager, when it works without a password. `cfo deps` does it again at any time.
+
+### Update
+
+```sh
+cfo update                                   # version 0.11 or newer
+cd ~/CodeFO && git checkout main && git pull --ff-only && bin/cfo update   # from an older version, once
+```
+
+Your settings, servers, lanes, models and projects stay as they are. Then run `cfo deps` in each project. More in the
+[manual](docs/MANUAL.md#35-update-codefo).
 
 ### A new project, from an empty folder
 
@@ -203,12 +216,14 @@ done, what is ready to run and what would sit idle.
 | | `cfo server bench` | Fixed speed check of the model (tokens/s, draft acceptance), to compare settings |
 | | `cfo server tunnel [port]` | The model's OpenAI API on your machine, for editors and scripts |
 | | `cfo agent install opencode [--on alias]` | OpenCode in CodeFO's own folder, hash checked, no root |
+| | `cfo update` | The newest CodeFO from GitHub, and its scripts on your servers |
 | | `cfo install-skill` | Link the `/codefo` skill into Claude Code |
 | **Servers** | `cfo server add <alias> user@host [--gpus N]` | Register another server (one model instance per GPU) |
 | | `cfo servers` | Probe every server at once: CPUs, load, memory, GPUs, model, agents |
 | | `cfo setups new <name> --servers 'a b'` · `cfo use <name>` | A project's named setup (committed), and the active one |
 | **Project** | `cfo init [name] [--yes]` | Prepare any folder: git if missing, `.codefo/` (config, gate, tasks), `AGENTS.md`, sync |
 | | `cfo init --template <name> [--lang …] [--about …] [--set KEY=…] [--github]` | A new project in an empty folder: starter, documents, first tasks. `--github` makes a private repository; public only with `--public` |
+| | `cfo deps [--check]` | Install what the project needs (Node and others), here and on its servers; `--check` only says |
 | | `cfo templates [show <name> \| copy <name> <new>]` | What a project can start from; copy one to make it yours |
 | | `cfo git [--remote URL]` | Who signs the commits, and whether you can push to the remote; says how to fix it |
 | | `cfo gate --use make\|cmake\|npm\|cargo\|pytest` | A ready-made gate for that stack (`cfo init` finds it by itself) |
@@ -271,7 +286,7 @@ The reference setup is what CodeFO is polished on first. Every part of it can be
 | `bin/cfo` | The whole CLI: one POSIX shell script (git, ssh, scp and curl are all it needs) |
 | `skills/codefo/` | The Claude Code skill (`/codefo`) |
 | `templates/` | Per-project config, gate, `AGENTS.md`, task template and the agent's prompt; `projects/` and `parts/` for new projects, `gates/` for each stack |
-| `server/` | llama.cpp scripts (`llm/`), the Kilo config example, Rocky 8 setup |
+| `server/` | llama.cpp scripts (`llm/`), the Kilo config example, Rocky 8 setup, `setup/get.sh` (Node, uv) and `setup/sweep.sh` (what runs leave) |
 | `docs/` | Manual, guides, lessons, media |
 | `tests/test_cfo.sh` | End-to-end test: a throwaway "server" and a fake agent run the full loop, lanes, presets and empty runs (59 checks) |
 | `tests/test_start.sh` | First contact: folders without git or in disorder, the guided setup, OpenCode, sizes, plan, lanes out of quota, the crew ranking, effort (90 checks) |
@@ -279,6 +294,7 @@ The reference setup is what CodeFO is polished on first. Every part of it can be
 | `tests/test_multi.sh` | Several fake servers: setups, scheduling, queue, distributed farm, per-GPU instances, unmanaged models (56 checks) |
 | `tests/test_model.sh` | `cfo model`: when it is suggested, the setup, the proof, and what goes wrong |
 | `tests/test_tidy.sh` | `cfo tidy` and the DNA: what goes, and what never does |
+| `tests/test_care.sh` | What a project needs is installed, runs leave nothing behind, `cfo update` |
 | `tests/test_gates.sh` | The ready-made gates and the ledger report |
 | `tests/test_templates.sh` | New projects: every template with its own tests, languages, the remote, `cfo find`, skills |
 

@@ -3,7 +3,8 @@
 The GPU serves one agent at a time. The CPUs are mostly idle; for example, 32 cores at load 1 on the
 reference server. `cfo farm` runs any command there, in a fresh checkout of MAIN (or of `--ref` — a local branch,
 or `codefo/agent/<id>` to test an agent's branch). `JOBS` is exported as the core count, and `WORK` as a scratch
-folder. The project's `SETUP` runs first.
+folder. The project's `SETUP` runs first. When the run ends, or is cut, its checkout, `TMPDIR` and `cmake-*` builds are deleted; the logs and
+what the command put in `$WORK` stay until `cfo tidy --yes` (14 days).
 
 ```sh
 cfo farm -- 'make -j"$JOBS" test > "$WORK/t.log" 2>&1; tail -5 "$WORK/t.log"'

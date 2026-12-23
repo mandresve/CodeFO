@@ -9,6 +9,7 @@ T=$(cd "$(mktemp -d "${TMPDIR:-/tmp}/cfo-gates.XXXXXX")" && pwd -P)
 trap 'rm -rf "$T"' EXIT
 REAL_PATH=$PATH; REAL_HOME=$HOME
 unset LC_ALL LC_MESSAGES LANG; export CFO_NO_MODEL=1   # a real GPU and its model are not for the tests
+export CFO_NO_DEPS=1   # nothing is installed by the tests
 export HOME="$T/home" CODEFO_CONFIG_DIR="$T/home/.config/codefo" GIT_CONFIG_NOSYSTEM=1 CFO_INTERACTIVE=no CFO_TOOLS=''
 export PATH="$T/bin:/usr/bin:/bin:/usr/sbin:/sbin" CFO_SYSTEM_BIN=/nonexistent WORK="$T/work" JOBS=2
 unset XDG_CACHE_HOME
@@ -17,7 +18,7 @@ pass=0; fail=0
 check() { if eval "$2"; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: $1"; fi; }
 new() { mkdir -p "$T/$1"; cd "$T/$1" || exit 1; : > "$T/calls"; }
 fake() { for c in "$@"; do printf '#!/bin/sh\necho "%s $*" >> "%s/calls"\n[ "${FAIL_ON:-none}" = none ] || case "%s $*" in *"$FAIL_ON"*) exit 1 ;; esac\n' "$c" "$T" "$c" > "$T/bin/$c"; chmod +x "$T/bin/$c"; done; }
-start() { "$CFO" init --yes 2>&1; }
+start() { "$CFO" init --yes 2>&1; : > "$T/calls"; }   # init asks the programs for their version
 gate() { sh .codefo/check.sh >"$T/out" 2>&1; }
 
 # ---- init finds the stack and puts its gate in the project ----
