@@ -77,6 +77,7 @@ Jest, dotnet, `node --test` and Go print; what it cannot read it calls unknown. 
 ```sh
 [ -z "${CFO_SUMMARY:-}" ] || printf 'build %s\npassed %s\nfailed %s\nFAIL %s\n' "$seconds" "$p" "$f" "$name" >> "$CFO_SUMMARY"
 ```
+When the command sends the tests' output to a file, a line `read FILE` there makes CodeFO read that one.
 
 ## Good uses
 

@@ -98,6 +98,7 @@ with_results() {   # with_results farm|gate CMD — run it, or print what it pri
   # Through a file and not a pipe, so that the exit code is the command's.
   start "$2" > "$r/.$$/log" 2>&1; code=$?
   cat "$r/.$$/log"
+  read_logs
   if [ $code = 0 ] && [ "$(git rev-parse 'HEAD^{tree}')" = "$tree_was" ]; then
     tail -c 1000000 "$r/.$$/log" > "$r/.$$/l" && mv "$r/.$$/l" "$r/.$$/log"; date '+%Y-%m-%d %H:%M' > "$r/.$$/when"
     [ -z "${CFO_SUMMARY:-}" ] || grep -vE '^(build|run) ' "$CFO_SUMMARY" > "$r/.$$/summary"
@@ -106,7 +107,7 @@ with_results() {   # with_results farm|gate CMD — run it, or print what it pri
 }
 
 # ---- the summary: always the same lines at the end. What the project says in the file $CFO_SUMMARY wins ("passed N", "failed N", "build SECONDS",
-# "run SECONDS", "FAIL name", a line each; the numbers of several lines add up); otherwise it is read from the log. What cannot be known is said so.
+# "run SECONDS", "FAIL name", "read LOG", a line each; the numbers of several lines add up); otherwise it is read from the log. What cannot be known is said so.
 tally() {   # tally LOG — "passed N", "failed N" and "FAIL name", from what the usual test programs print
   LC_ALL=C sed 's/'"$(printf '\033')"'\[[0-9;]*[A-Za-z]//g' "$1" | LC_ALL=C awk '
     function num(re,  x) { if (!match($0, re)) return 0; x = substr($0, RSTART, RLENGTH); gsub(/[^0-9]/, "", x); return x + 0 }
@@ -137,8 +138,13 @@ tally() {   # tally LOG — "passed N", "failed N" and "FAIL name", from what th
     /[0-9]+ passed, [0-9]+ failed/ { add(num("[0-9]+ passed"), num("[0-9]+ failed")) }
     END { if (known) { print "passed " (P + 0); print "failed " (F + 0) } for (i = 1; i <= n; i++) print "FAIL " names[i] }'
 }
+read_logs() {   # "read FILE" in $CFO_SUMMARY: take the numbers and the names from that log
+  [ -s "${CFO_SUMMARY:-}" ] && grep -q '^read ' "$CFO_SUMMARY" || return 0
+  sed -n 's/^read //p' "$CFO_SUMMARY" | while IFS= read -r x; do [ ! -f "$x" ] || tally "$x"; done > "$CFO_SUMMARY.read"
+  { grep -v '^read ' "$CFO_SUMMARY"; cat "$CFO_SUMMARY.read"; } > "$CFO_SUMMARY.new"; mv "$CFO_SUMMARY.new" "$CFO_SUMMARY"; rm -f "$CFO_SUMMARY.read"
+}
 summary() {   # summary LOG EXIT_CODE SECONDS LOG_NAME
-  f="$TMPDIR/tally.$$"; cp "$CFO_SUMMARY" "$f" 2>/dev/null || : > "$f"
+  f="$TMPDIR/tally.$$"; read_logs; cp "$CFO_SUMMARY" "$f" 2>/dev/null || : > "$f"
   grep -qE '^(passed|failed) ' "$f" || { [ ! -f "$1" ] || tally "$1" >> "$f"; }
   when=$(sed -n 's/^cached //p' "$f" | tail -n 1)
   awk -v code="$2" -v total="$3" -v waited="$WAITED" -v cores="${CFO_JOBS:-$CORES}" -v cached="${CACHED:-$when}" -v log_name="$4" '

@@ -181,6 +181,10 @@ is "an unknown program" 'fine, I think' 'how many tests is unknown' 0
 check "it never makes a number up" 'grep -q "^time: build unknown, build and run" "$T/o"'
 job 'echo "3 passed, 0 failed"; printf "build 2\nrun 3\npassed 40\nfailed 1\nFAIL one name\n" >> "$CFO_SUMMARY"; exit 4' > "$T/o"
 check "what the project says wins, and a failure is a failure" 'grep -qx "summary: FAIL (exit 4), 40 passed, 1 failed" "$T/o" && grep -qx "  failed: one name" "$T/o" && grep -q "^time: build 2 s, run 3 s, waited 0 s; [0-9]* cores" "$T/o" && grep -qx "log: L" "$T/o"'
+job 'printf "Ran 3 tests in 1s\n\nOK\n" > l1; echo "4 passed, 0 failed" > l2; printf "read l1\nread l2\nbuild 1\n" >> "$CFO_SUMMARY"' > "$T/o"; rm -f l1 l2
+check "logs that the project names are read" 'grep -qx "summary: PASS, 7 passed, 0 failed" "$T/o"'
+git branch other main~3; "$CFO" farm --ref other -- 'sleep 2; git rev-parse HEAD' > "$T/a" & sleep 0.3; "$CFO" farm -- 'sleep 2; git rev-parse HEAD' > "$T/b"; wait
+check "two runs at once test each its own code, and leave no branch" 'grep -qx "$(git rev-parse other)" "$T/a" && grep -qx "$(git rev-parse main)" "$T/b" && [ -z "$(git --git-dir="$S/origin.git" for-each-ref "refs/heads/cfo-farm*")" ]'
 check "--lines gives more of the output" '[ "$("$CFO" farm --lines 40 -- "seq 100" | grep -cx "[0-9]*")" = 40 ] && [ "$("$CFO" farm -- "seq 100" | grep -cx "[0-9]*")" = 15 ]'
 sed "s/^TEST=.*/TEST='seq 50; echo 8 passed, 0 failed'/" "$T/keep" > .codefo/config; git add -A; git commit -qm sum; git update-ref refs/remotes/origin/main main; git checkout -q -b agent/s; out=$("$CFO" gate --lines 5 2>&1); git checkout -q main
 check "the gate has it too, and still ends with its verdict" 'printf "%s\n" "$out" | grep -qx "summary: PASS, 8 passed, 0 failed" && printf "%s\n" "$out" | grep -qx 47 && [ "$(printf "%s\n" "$out" | tail -1)" = "GATE: PASS" ]'

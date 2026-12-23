@@ -2152,6 +2152,7 @@ PROJ=$(pwd); CFO_PROJ=$PROJ; export CFO_PROJ CFO_ROOT CFO_RESULTS CFO_FRESH CFO_
 trap 'cd "$PROJ"; rm -rf "$FARM/src" "$TMPDIR"; echo ended > "$FARM/pid"; sh "$CFO_ROOT/sweep.sh" "$CFO_ROOT" "$PROJECT" 1 >/dev/null' EXIT; trap 'exit 129' HUP INT TERM PIPE   # PIPE: whoever read the output is gone
 npm_config_cache="$(pwd)/cache/npm"; PIP_CACHE_DIR="$(pwd)/cache/pip"; UV_CACHE_DIR="$(pwd)/cache/uv"; export npm_config_cache PIP_CACHE_DIR UV_CACHE_DIR
 git clone -q --shared origin.git "farm/$ID/src"; cd "farm/$ID/src"; git checkout -q "$REF"
+case "$REF" in cfo-farm-*) git --git-dir="$PROJ/origin.git" update-ref -d "refs/heads/$REF" ;; esac
 WORK=$(cd .. && pwd)/work; JOBS=${CFO_JOBS:-$(getconf _NPROCESSORS_ONLN)}; export WORK JOBS; mkdir -p "$WORK"
 eval "$CFO_SETUP"
 eval "$(sh "$CFO_ROOT/job.sh" env)"
@@ -2171,9 +2172,9 @@ else
 fi
 EOF
 }
-farm_push() {   # farm_push REF — put REF on the current server as cfo-farm; prints the ref to check out there
+farm_push() {   # farm_push REF — put REF on the current server, under a name of this run (two at once never get each other's code); prints the ref to check out there
   if sha=$(git rev-parse -q --verify "$1^{commit}"); then
-    ensure_remote; git push -q -f "$REMOTE_NAME" "$sha:refs/heads/cfo-farm" || die "cannot push $1 to $S_ALIAS"; echo cfo-farm
+    ensure_remote; git push -q -f "$REMOTE_NAME" "$sha:refs/heads/cfo-farm-$id" || die "cannot push $1 to $S_ALIAS"; echo "cfo-farm-$id"
   else case "$1" in codefo/*) echo "${1#codefo/}" ;; *) die "unknown ref $1" ;; esac; fi
 }
 farm_part() {   # farm_part ALIAS FROM TO REF — runs on the current server; TO=-1 runs the command once
