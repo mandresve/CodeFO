@@ -48,7 +48,7 @@ mkdir -p "$P/farm/2020-old" "$P/farm/new"; old "$P/farm/2020-old"
 before=$(git rev-parse HEAD); listing=$(find . -path ./.git -prune -o -print | sort | cksum)
 out=$("$CFO" tidy 2>&1)
 check "without --yes it only says" '[ "$(git rev-parse HEAD)" = "$before" ] && [ "$(find . -path ./.git -prune -o -print | sort | cksum)" = "$listing" ] && [ -d "$P/tasks/one" ] && [ -d "$P/farm/2020-old" ] && printf "%s" "$out" | grep -q "cfo tidy --yes"'
-check "it says what and how much" 'printf "%s" "$out" | grep -q "finished tasks: 2 specs" && printf "%s" "$out" | grep -q "would be removed: build target" && printf "%s" "$out" | grep -q "on here: 2 merged task(s) and 1 old farm run(s)"'
+check "it says what and how much" 'printf "%s" "$out" | grep -q "finished tasks: 2 specs" && printf "%s" "$out" | grep -q "would be removed: build target" && printf "%s" "$out" | grep -q "on here: 2 merged task(s) and 1 farm run(s) over 14 days old"'
 dna=$(cksum < docs/DNA.md); out=$("$CFO" tidy --yes 2>&1)
 check "a finished spec becomes a line, with its verdict and where its text is" 'grep -q "one.: makes one, good (" .codefo/tasks/DONE.md && [ ! -e .codefo/tasks/one.md ] && where=$(sed -n "s/.*makes one.*(\(.*\))$/\1/p" .codefo/tasks/DONE.md) && git show "$where" | grep -q "makes one"'
 check "the ones done by hand too" 'grep -q "by the captain" .codefo/tasks/DONE.md && [ ! -e .codefo/tasks/done/hand.md ]'

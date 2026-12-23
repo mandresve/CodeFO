@@ -1,13 +1,15 @@
 #!/bin/sh
 # What runs leave behind on a machine that runs agents or the farm. CodeFO copies this file there and runs it before and after every
-# task and farm run:   sh sweep.sh ROOT PROJECT 0|1 [ENDED_TASK]     0 only measures, 1 removes; prints the KB
+# task and farm run:   sh sweep.sh ROOT PROJECT 0|1|2 [ENDED_TASK]
+# 0 only measures, with what 2 would remove; 1 removes by itself; 2 also in farm runs made before CodeFO marked them (cfo tidy --yes,
+# after showing them). Prints "KB<tab>path" for each thing in a farm run, then the total KB in the last line.
 # Only things that a run made, and only when that run is over:
 # - ROOT/tmp/<pid>: the temporary folder of a run
 # - what git ignores in a task's worktree (node_modules, build, __pycache__...): the worktree is made new for each task
 # - folders, and files over 1 MB that are not logs, in the task's scratch folder ($WORK)
-# - farm/<id>/src, when the run was cut
+# - in farm/<id>: src, when the run was cut, and in its $WORK cmake-* and the paths of CLEAN (.codefo/config, in CFO_CLEAN here)
 # - the project's download cache (npm, pip, uv), when it is over CFO_CACHE_MB and nothing is running
-# Branches, reports, logs and files that are not ignored are never touched.
+# A run with a live process is left alone, whoever started it, and no symbolic link is followed. Branches, reports, logs and files that are not ignored are never touched.
 set -u
 root=$1; name=$2; do=$3; ended=${4:-}; kb=0
 cd "$root" 2>/dev/null || { echo 0; exit 0; }
@@ -19,6 +21,24 @@ drop() {
   [ "$do" = 0 ] || rm -rf "$1" 2>/dev/null || { chmod -R u+w "$1"; rm -rf "$1"; }
 }
 for d in tmp/*; do [ -d "$d" ] || continue; alive "${d#tmp/}" || drop "$d"; done
+# What every live process is using: its folder, its program and its arguments. One look for all the runs.
+procs=$( { ps -Ao args= 2>/dev/null
+  if [ -d /proc/self ]; then for x in /proc/[0-9]*/cwd /proc/[0-9]*/exe; do readlink "$x"; done 2>/dev/null
+  elif command -v lsof >/dev/null 2>&1; then lsof -a -d cwd -Fn -u "$(id -u)" 2>/dev/null; fi; } | grep -F "/projects/$name/farm/")
+in_use() { case "$procs" in *"/projects/$name/$1"[!0-9]*|*"/projects/$name/$1") return 0 ;; esac; return 1; }
+inside() {   # inside BASE PATH — a real path below BASE, with no link on the way
+  x=$1; rest=$2
+  while [ -n "$rest" ]; do x="$x/${rest%%/*}"; [ ! -L "$x" ] || return 1; case "$rest" in */*) rest=${rest#*/} ;; *) rest="" ;; esac; done
+  [ -e "$x" ]
+}
+cleans="cmake-*"
+set -f; for c in ${CFO_CLEAN:-}; do case "$c" in /*|-*|.|./*|*..*|*[!A-Za-z0-9._/*?-]*) echo "sweep.sh: CLEAN: '$c' is not a path inside \$WORK: skipped" >&2 ;; *) cleans="$cleans ${c%/}" ;; esac; done; set +f
+clean_run() {   # clean_run farm/ID
+  for x in "$1/src"; do take "$1" "$x"; done
+  [ -d "$1/work" ] && [ ! -L "$1/work" ] || return 0
+  for c in $cleans_run; do take "$1" "$c"; done
+}
+take() { [ -e "$2" ] && inside "$1" "${2#"$1"/}" || return 0; b=$kb; drop "$2"; [ "$do" = 1 ] || printf '%s\t%s\n' $((kb - b)) "$2"; }
 cd "projects/$name" 2>/dev/null || { echo $kb; exit 0; }
 busy=0
 running() {   # running TASK — is its agent still at work?
@@ -41,10 +61,12 @@ for d in scratch/*; do
     if [ -d "$x" ] || { [ "${x%.log}" = "$x" ] && [ -n "$(find "$x" -size +2048 2>/dev/null)" ]; }; then drop "$x"; fi; done
 done
 for d in farm/*; do
-  [ -d "$d" ] || continue
+  [ -d "$d" ] && [ ! -L "$d" ] || continue
   if [ -f "$d/pid" ]; then if alive "$(cat "$d/pid")"; then busy=1; continue; fi
-  else [ -n "$(find "$d" -maxdepth 0 -mtime +0)" ] || continue; fi   # a run of an older CodeFO, or one that starts now
-  drop "$d/src"; for x in "$d"/work/cmake-*; do drop "$x"; done
+  else [ "$do" != 1 ] && [ -n "$(find "$d" -maxdepth 0 -mmin +60)" ] || continue; fi   # of an older CodeFO: only after showing it
+  ! in_use "$d" || continue
+  set -f; cleans_run=""; for c in $cleans; do cleans_run="$cleans_run $d/work/$c"; done; set +f
+  clean_run "$d"
 done
 if [ $busy = 0 ]; then
   for x in work/cmake-*; do drop "$x"; done   # older versions built there

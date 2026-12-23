@@ -6,6 +6,15 @@ or `codefo/agent/<id>` to test an agent's branch). `JOBS` is exported as the cor
 folder. The project's `SETUP` runs first. When the run ends, or is cut, its checkout, `TMPDIR` and `cmake-*` builds are deleted; the logs and
 what the command put in `$WORK` stay until `cfo tidy --yes` (14 days).
 
+## The disk
+
+If your build leaves something else in `$WORK`, name it in `.codefo/config`: `CLEAN='native build-*'` (paths inside `$WORK`, `*` allowed; an absolute
+path or one with `..` is ignored). It goes when each run ends. CodeFO never cleans a run that a live process is using, and follows no symbolic link.
+Runs made before 0.12 are only cleaned by you: `cfo tidy` shows them (`--list`: every one) and `cfo tidy --yes` removes what it showed.
+It also says how much the runs keep and, when `CLEAN` is empty, which folders fill them.
+
+`cfo plan` and `cfo doctor` warn when a server has less than 10 % of its disk free. Below 3 %, after one cleaning, no task or farm run starts there.
+
 ```sh
 cfo farm -- 'make -j"$JOBS" test > "$WORK/t.log" 2>&1; tail -5 "$WORK/t.log"'
 cfo farm --ref codefo/agent/add-x -- 'make -j"$JOBS" test'      # test an agent branch with all cores

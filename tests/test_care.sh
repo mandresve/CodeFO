@@ -84,10 +84,38 @@ CFO_CACHE_MB=1 "$CFO" farm -- true >/dev/null; check "one over it goes" '[ ! -e 
 
 # ---- the farm ----
 out=$("$CFO" farm -- 'echo j > "$TMPDIR/j"; mkdir "$WORK/cmake-2"; echo r > "$WORK/result"; echo $TMPDIR; exit 3'); id=$(printf '%s\n' "$out" | sed -n 's/^farm \([^ ]*\) .*/\1/p')
-check "a farm run that fails leaves its log and results, and nothing else" 'printf "%s" "$out" | grep -q "exit 3" && [ "$(cd "$S/farm/$id" && find . -type f | sort | tr "\n" " ")" = "./run.log ./work/result " ] && [ ! -e "$S/farm/$id/work/cmake-2" ] && [ ! -e "$(head -1 "$S/farm/$id/run.log")" ]'
+check "a farm run that fails leaves its log and results, and nothing else" 'printf "%s" "$out" | grep -q "exit 3" && [ "$(cd "$S/farm/$id" && find . -type f | sort | tr "\n" " ")" = "./pid ./run.log ./work/result " ] && [ ! -e "$S/farm/$id/work/cmake-2" ] && [ ! -e "$(head -1 "$S/farm/$id/run.log")" ]'
 git add -A; git commit -qm x -q --allow-empty; sed "s/^SETUP=.*/SETUP='exit 7'/" .codefo/config > "$T/c"; cp .codefo/config "$T/keep"; cp "$T/c" .codefo/config
 "$CFO" farm -- true >/dev/null 2>&1; cp "$T/keep" .codefo/config
 check "nor one whose SETUP fails" '[ -z "$(ls -d "$S"/farm/*/src 2>/dev/null)" ]'
+
+# ---- CLEAN: what a project's builds leave in $WORK ----
+sed "s/^CLEAN=.*/CLEAN='native out\/obj* ..\/..\/x \/etc link'/" "$T/keep" > .codefo/config
+mk='mkdir -p "$WORK/native" "$WORK/out/obj1" "$WORK/out/keep"; echo b > "$WORK/native/b"; echo r > "$WORK/result"; mkdir -p "$HOME/precious"; echo p > "$HOME/precious/p"; ln -s "$HOME/precious" "$WORK/link"'
+out=$("$CFO" farm -- "$mk" 2>/dev/null); id=$(printf '%s\n' "$out" | sed -n 's/^farm \([^ ]*\) .*/\1/p'); F="$S/farm/$id"
+check "the paths of CLEAN go when the run ends; results and logs stay" '[ ! -e "$F/work/native" ] && [ ! -e "$F/work/out/obj1" ] && [ -d "$F/work/out/keep" ] && [ -f "$F/work/result" ] && [ -f "$F/run.log" ]'
+check "no link is followed, and nothing outside is touched" '[ -L "$F/work/link" ] && [ -f "$HOME/precious/p" ]'
+old="$S/farm/20200101-000000-1"; mkdir -p "$old/work/native" "$old/src" "$S/farm/20200101-000000-2/work"; echo b > "$old/work/native/b"; echo l > "$old/run.log"; ln -s "$HOME/precious" "$S/farm/20200101-000000-2/work/native"
+aged() { find "$S/farm" -maxdepth 1 -name "20200101*" -exec touch -t "$1" {} +; }
+aged 202001010000; "$CFO" farm -- true >/dev/null 2>&1
+check "runs of an older CodeFO are not cleaned by themselves" '[ -d "$old/src" ] && [ -d "$old/work/native" ]'
+( cd "$old/work/native" && exec sleep 60 ) & live=$!; sleep 1
+if [ -d /proc/self ] || command -v lsof >/dev/null; then check "nor shown by tidy while a process works in them" '! "$CFO" tidy 2>/dev/null | grep -q "20200101-000000-1/"'; fi
+kill $live; wait $live 2>/dev/null
+out=$("$CFO" tidy 2>/dev/null)
+check "tidy shows each thing, and removes nothing" 'printf "%s" "$out" | grep -q "farm/20200101-000000-1/work/native" && printf "%s" "$out" | grep -q "farm/20200101-000000-1/src" && [ -d "$old/src" ]'
+check "tidy says how many there are over 14 days" 'printf "%s" "$out" | grep -q "2 farm run(s) over 14 days old"'
+aged "$(date -v-3H +%Y%m%d%H%M 2>/dev/null || date -d '3 hours ago' +%Y%m%d%H%M)"; "$CFO" tidy --yes >/dev/null 2>&1
+check "with --yes the builds of recent ones go, and their logs stay" '[ ! -e "$old/src" ] && [ ! -e "$old/work/native" ] && [ -f "$old/run.log" ] && [ -f "$HOME/precious/p" ] && [ -L "$S/farm/20200101-000000-2/work/native" ]'
+cp "$T/keep" .codefo/config
+
+# ---- a disk that fills ----
+rm "$T/bin/df"; printf '#!/bin/sh\necho "Filesystem 1024-blocks Used Available Capacity Mounted"; f=$(cat "%s/free"); echo "/dev/x 100 $((100 - f)) $f 1%% /"\n' "$T" > "$T/bin/df"; chmod +x "$T/bin/df"
+echo 7 > "$T/free"
+check "under 10% plan and doctor say so, and work goes on" '"$CFO" plan 2>&1 | grep -q "here has only 7% of its disk free" && "$CFO" doctor 2>&1 | grep -q "only 7% of its disk" && "$CFO" farm -- "echo ran" 2>/dev/null | grep -q ran'
+echo 2 > "$T/free"
+check "under 3% nothing new starts" '! "$CFO" farm -- "echo ran" >"$T/o" 2>&1 && grep -q "no room to start" "$T/o" && ! "$CFO" run slow --lane slow >"$T/o" 2>&1 && grep -q "no room to start" "$T/o" && [ ! -f "$HOME/codefo/running/web__slow" ]'
+echo 50 > "$T/free"; check "with room there is no warning" '! "$CFO" plan 2>&1 | grep -q "disk"'
 
 # ---- the gate on the captain's machine ----
 mkdir build; echo mine > build/mine; mkdir sub

@@ -160,6 +160,7 @@ probe_script() {
   cat <<EOF
 echo "cpus \$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)"
 echo "load \$(uptime | sed 's/.*load average[s]*: *//' | tr ',' ' ' | awk '{print \$1}')"
+echo "disk \$(df -Pk . 2>/dev/null | awk 'NR == 2 && \$3 + \$4 > 0 { print int(100 * \$4 / (\$3 + \$4)) }')"
 echo "mem \$(free -g 2>/dev/null | awk '/^Mem/{print \$7}')"
 if command -v nvidia-smi >/dev/null 2>&1; then nvidia-smi --query-gpu=name,memory.used,memory.total --format=csv,noheader 2>/dev/null | sed 's/^/gpu /'
 elif command -v rocm-smi >/dev/null 2>&1; then rocm-smi --showproductname 2>/dev/null | sed -n 's/.*Card [Ss]eries:[[:space:]]*/gpu /p'; fi
@@ -174,13 +175,24 @@ probe_one() {
   ( use_server "$1"; out=$(rsh "$(probe_script)" 2>/dev/null)
     # A server's answers are data: numbers are kept only when they are numbers, before any arithmetic sees them.
     out=$(printf '%s\n' "$out" | awk '$1 == "cpus" || $1 == "model" { if ($2 !~ /^[0-9]+$/) $2 = ($1 == "cpus") ? 1 : 0 }
-      $1 == "load" || $1 == "mem" { if ($2 !~ /^[0-9.]+$/) $2 = "" } $1 == "run" { if ($3 !~ /^[0-9]+$/) $3 = 0 } { print }')
+      $1 == "load" || $1 == "mem" || $1 == "disk" { if ($2 !~ /^[0-9.]+$/) $2 = "" } $1 == "run" { if ($3 !~ /^[0-9]+$/) $3 = 0 } { print }')
     if printf '%s\n' "$out" | grep -q '^cpus '; then printf 'state up\nhost %s\n%s\n' "$HOST" "$out"
     else printf 'state down\nhost %s\n' "$HOST"; fi ) > "$SERVER_DIR/$1.facts.$$" 2>/dev/null
   mv "$SERVER_DIR/$1.facts.$$" "$SERVER_DIR/$1.facts"
 }
 probe_servers() { mkdir -p "$SERVER_DIR"; for s in "$@"; do probe_one "$s" & done; wait; }   # in parallel
 fact() { sed -n "s/^$2 //p" "$SERVER_DIR/$1.facts" 2>/dev/null | head -1; }                  # fact ALIAS KEY
+disk_under() { d=$(fact "$1" disk); [ -n "$d" ] && [ "${d%%.*}" -lt "$2" ]; }                  # disk_under ALIAS PERCENT_FREE
+DISK_WARN=${CFO_DISK_WARN:-10}; DISK_MIN=${CFO_DISK_MIN:-3}   # % free: say so below the first; start nothing below the second
+disk_warn() {   # disk_warn ALIAS...
+  for s in "$@"; do ! disk_under "$s" "$DISK_WARN" || warn "$s has only $(fact "$s" disk)% of its disk free$(! disk_under "$s" "$DISK_MIN" || echo ', so nothing new starts there'): cfo tidy shows what can go"; done
+}
+disk_guard() {   # disk_guard ALIAS... — a full server gets one cleaning; dies when none has room
+  room=0; for s in "$@"; do
+    if disk_under "$s" "$DISK_MIN"; then use_server "$s"; sweep 1 >/dev/null; probe_one "$s"; fi
+    disk_under "$s" "$DISK_MIN" || room=1; done
+  disk_warn "$@"; [ $room = 1 ] || die "no room to start anything: less than $DISK_MIN% of the disk is free. cfo tidy shows what can go, cfo tidy --yes removes it"
+}
 busy_on() { grep -c "^run $2 " "$SERVER_DIR/$1.facts" 2>/dev/null || true; }                  # busy_on ALIAS LANE
 has_role() {   # has_role agent|farm, for the current server. Default: farm everywhere; agents where a model can run
   if [ -n "$S_ROLES" ]; then inlist "$1" "$S_ROLES"; return; fi
@@ -273,7 +285,7 @@ load_project() {
     ( cmd_init ) || exit 1
   fi
   NAME=""; MAIN=main; SETUP=":"; GATE="sh .codefo/gate.sh"; TEST="true"; PROTECTED='^(AGENTS\.md|CLAUDE\.md|\.codefo/)'
-  CONTEXT_FILES="AGENTS.md"; LANES=local; USE=""; TOOLS=$TOOLS_DEFAULT
+  CONTEXT_FILES="AGENTS.md"; LANES=local; USE=""; TOOLS=$TOOLS_DEFAULT; CLEAN=""
   . ./.codefo/config
   TOOLS=${CFO_TOOLS-$TOOLS}
   [ -n "$NAME" ] || die ".codefo/config: NAME is empty"
@@ -446,7 +458,8 @@ cmd_doctor() {
     k=0; while [ $k -lt "$S_INSTANCES" ]; do p=$((LLM_PORT + k))
       rsh "curl -sf http://127.0.0.1:$p$LLM_HEALTH >/dev/null" && say "model: answering on :$p" || say "model: not answering on :$p (cfo server up --on $s, or start your model server)"
       k=$((k + 1)); done
-    probe_one "$s"; [ "$LLM_MANAGED" != yes ] || [ -z "$(fact "$s" gpu)" ] || ( cmd_model --on "$s" ) | sed "s/^$s: /its model: /"
+    probe_one "$s"; [ -z "$(fact "$s" disk)" ] || say "disk: $(fact "$s" disk)% free"; disk_warn "$s"
+    [ "$LLM_MANAGED" != yes ] || [ -z "$(fact "$s" gpu)" ] || ( cmd_model --on "$s" ) | sed "s/^$s: /its model: /"
   done
   if git rev-parse --show-toplevel >/dev/null 2>&1; then
     if [ -f "$(git rev-parse --show-toplevel)/.codefo/config" ]; then say "project: $(sed -n "s/^NAME='*\([A-Za-z0-9._-]*\).*/\1/p" "$(git rev-parse --show-toplevel)/.codefo/config")"; ( project_tools; tools_show; git_access ); ( NO_DEPS=1; cmd_deps ); else say "project: not initialised (cfo init)"; fi
@@ -1032,16 +1045,30 @@ tidy_server() {   # tidy_server 0|1 IDS — on the current server: say (0) or re
     for d in \$old; do add \"\$d\"; [ \$DO = 0 ] || rm -rf \"./\$d\"; done
     echo \"\$n \$f \$kb\"" 2>/dev/null
 }
-sweep() {   # sweep 0|1 — on the current server: the KB that ended runs left there (0), removed (1)
-  rcp "$CFO_HOME/server/setup/sweep.sh" "$REMOTE_ROOT/sweep.sh" 2>/dev/null && k=$(rsh "CFO_CACHE_MB=$(q "${CFO_CACHE_MB:-2048}") sh $REMOTE_ROOT/sweep.sh $REMOTE_ROOT $(q "$NAME") $1" 2>/dev/null)
-  case "${k:-}" in ''|*[!0-9]*) echo 0 ;; *) echo "$k" ;; esac
+sweep() {   # sweep 0|1|2 — on the current server: the KB that ended runs left there (0), removed (1; 2: also in runs of an older CodeFO)
+  rcp "$CFO_HOME/server/setup/sweep.sh" "$REMOTE_ROOT/sweep.sh" 2>/dev/null && k=$(rsh "CFO_CLEAN=$(q "${CLEAN:-}") CFO_CACHE_MB=$(q "${CFO_CACHE_MB:-2048}") sh $REMOTE_ROOT/sweep.sh $REMOTE_ROOT $(q "$NAME") $1")
+  [ -z "${SWEPT:-}" ] || printf '%s\n' "$k" | sed '$d' > "$SWEPT"
+  k=$(printf '%s\n' "$k" | tail -n 1); case "${k:-}" in ''|*[!0-9]*) echo 0 ;; *) echo "$k" ;; esac
 }
 sweep_before() {   # before a run: nothing of the earlier ones takes space or gets into it
   k=$(sweep 1); [ "$k" -lt 1024 ] || say "cleaned $(size_of "$k") of earlier runs on $S_ALIAS"
 }
-cmd_tidy() {   # cfo tidy [--yes] [--deep] — tidy up the project here and on its servers
-  do=0; deep=0
-  while [ $# -gt 0 ]; do case "$1" in --yes|-y) do=1; shift ;; --deep) deep=1; shift ;; *) die "usage: cfo tidy [--yes] [--deep]   (--deep: also dependencies and recent builds, which take time to come back)" ;; esac; done
+farm_left() {   # the current server's farm runs, their size, and the folders of $WORK that fill it when CLEAN names none
+  rsh "cd $PDIR/farm 2>/dev/null || exit 0; echo \$(ls | wc -l) \$(du -sk . | cut -f1); du -sk */work/*/ 2>/dev/null | awk -F '\t' '{ n = split(\$2, p, \"/\"); s[p[n - 1]] += \$1 } END { for (k in s) if (s[k] > 102400) print s[k], k }' | sort -rn | head -3 | cut -d' ' -f2" 2>/dev/null
+}
+tidy_farm() {   # tidy_farm 0|1 — say, and with 1 remove, what builds left in farm runs and tasks. Sets any
+  SWEPT="$CONF_DIR/swept.$$"; k=$(sweep $(($1 * 2))); f=$(farm_left | tr '\n' ' ')
+  set -- "$1" $f; runs=${2:-0}; size=${3:-0}; [ $# -lt 3 ] || shift 3
+  if [ "$k" != 0 ]; then any=1; say "on $s: caches and builds of runs that ended, $(size_of "$k") ${will}removed; logs and results stay"
+    sort -rn "$SWEPT" 2>/dev/null | head -n "$TIDY_LINES" | while IFS="$(printf '\t')" read -r a b; do say "  $(size_of "$a")  $b"; done
+    n=$(wc -l < "$SWEPT" 2>/dev/null | tr -d ' '); [ "${n:-0}" -le "$TIDY_LINES" ] || say "  ... $n in all: cfo tidy --list"; fi
+  rm -f "$SWEPT"; SWEPT=""
+  [ "$size" -lt 1024 ] || { any=1; say "on $s: $runs farm run(s) keep $(size_of "$size")"; }
+  [ -n "$CLEAN" ] || [ $# = 0 ] || say "  most of it is in $*: if that is made by builds, CLEAN='$*' in .codefo/config removes it after each run"
+}
+cmd_tidy() {   # cfo tidy [--yes] [--deep] [--list] — tidy up the project here and on its servers
+  do=0; deep=0; TIDY_LINES=10
+  while [ $# -gt 0 ]; do case "$1" in --yes|-y) do=1; shift ;; --deep) deep=1; shift ;; --list) TIDY_LINES=100000; shift ;; *) die "usage: cfo tidy [--yes] [--deep] [--list]   (--deep: also dependencies and recent builds, which take time to come back)" ;; esac; done
   SOLO=ok; load_project; dna=$( [ ! -f "$DNA_FILE" ] || dna_sum ); any=0; will=$([ $do = 1 ] && echo "" || echo "would be ")
   dna_warn
   if [ $do = 1 ] && [ "$(git symbolic-ref -q --short HEAD)" != "$MAIN" ]; then die "cfo tidy --yes works on $MAIN: git checkout $MAIN first"; fi
@@ -1065,8 +1092,8 @@ cmd_tidy() {   # cfo tidy [--yes] [--deep] — tidy up the project here and on i
     [ $do = 0 ] || printf '%s\n' "$refs" | while read -r d; do rm -rf "$d"; done; fi
   if [ -n "$(printf %s "$SERVERS" | tr -d ' ')" ]; then
     for s in $SERVERS; do use_server "$s"; set -- $(tidy_server $do "$merged"); [ $# -eq 3 ] || { warn "$s does not answer: skipped"; continue; }
-      k=$(sweep $do); [ "$k" = 0 ] || { any=1; say "on $s: caches and builds of runs that ended, $(size_of "$k") ${will}removed"; }
-      [ "$1$2" = 00 ] || { any=1; say "on $s: $1 merged task(s) and $2 old farm run(s), $(size_of "$3") ${will}removed"; }; done; fi
+      left="$*"; tidy_farm $do; set -- $left
+      [ "$1$2" = 00 ] || { any=1; say "on $s: $1 merged task(s) and $2 farm run(s) over $TIDY_DAYS days old, $(size_of "$3") ${will}removed"; }; done; fi
   docs=$(tidy_docs)
   if [ -n "$docs" ]; then any=1; say "documents that may be old: $(printf '%s\n' "$docs" | wc -l | tr -d ' ') ($(printf '%s\n' "$docs" | cut -d'|' -f1 | head -5 | tr '\n' ' '))"
     if [ $do = 1 ] && [ ! -e .codefo/tasks/tidy-docs.md ]; then answer FILES "$(printf '%s\n' "$docs" | head -10 | sed 's/^\([^|]*\)|/| `\1` | /;s/|\([^|]*\)|\([^|]*\)$/ | \1 | \2 |/')"; fill "$CFO_HOME/templates/tidy-docs.md" > .codefo/tasks/tidy-docs.md
@@ -1610,7 +1637,7 @@ pick() {
     fi
     best=""; bestscore=-1
     for s in ${2:-$SERVERS}; do
-      [ "$(fact "$s" state)" = up ] || continue; use_server "$s"
+      [ "$(fact "$s" state)" = up ] && ! disk_under "$s" "$DISK_MIN" || continue; use_server "$s"
       cap=$(lane_fits) || continue
       free=$((cap - $(busy_on "$s" "$l"))); [ "$free" -gt 0 ] || continue
       score=$free; [ "$L_KIND" = local ] && [ "$(fact "$s" model)" -gt 0 ] 2>/dev/null && score=$((score + 1000))
@@ -1635,6 +1662,7 @@ run_task() {
   for s in $SERVERS; do
     grep -q "^run [^ ]* [^ ]* ${NAME}__$task\$" "$SERVER_DIR/$s.facts" 2>/dev/null && { unlock; die "task $task is already running on $s"; }
   done
+  ( disk_guard ${on:-$SERVERS} ) || { unlock; exit 1; }
   if ! pick "$lane" "$on" "$file"; then unlock; return 2; fi
   use_server "$P_SERVER"; load_lane "$P_LANE"; L_CMD=${L_LANECMD:-$AGENT_CMD}
   if [ "$L_KIND" = local ] && [ "$LLM_MANAGED" = yes ] && [ "$(fact "$P_SERVER" model)" != "$S_INSTANCES" ] &&
@@ -1653,7 +1681,7 @@ run_task() {
   rcp "$file" "$PDIR/work/task-$task.md" || { unlock; die "cannot copy the task file to $P_SERVER"; }
   prompt=$(sed -e "s/@TASK@/$task/g" -e "s|@CONTEXT@|$CONTEXT_FILES|g" "$CFO_HOME/templates/agent_prompt.txt" | { if inlist ponytail "$TOOLS"; then cat; else grep -v '^Write the least code'; fi; } | tr '\n' ' ')
   [ "$L_COMMIT" = cfo ] && prompt="$prompt Your sandbox cannot write .git: do not commit or push; CodeFO commits and pushes your changes when you end. Still run the gate and write the report."
-  rsh_in "cd $PDIR && TASK=$(q "$task") PROJECT=$(q "$NAME") LANE=$(q "$P_LANE") ALIAS=$(q "$P_SERVER") LLM_PORT=$LLM_PORT INSTANCES=$S_INSTANCES RUNNING=\$HOME/$REMOTE_ROOT/running SECRETS=\$HOME/$REMOTE_ROOT/secrets.env AGENT_PATH=$(agent_path) CFO_ROOT=\$HOME/$REMOTE_ROOT CFO_CACHE_MB=$(q "${CFO_CACHE_MB:-2048}") CFO_MAIN=$(q "$MAIN") CFO_SETUP=$(q "$SETUP") CFO_GATE=$(q "$GATE") CFO_PROMPT=$(q "$prompt") CFO_MODEL=$(q "$L_MODEL") CFO_AGENT_CMD=$(q "$L_CMD") CFO_COMMIT=$(q "$L_COMMIT") CFO_EMPTY=$EMPTY CFO_EFFORT=$(q "$effort") KILO_MODEL=$(q "$kilo_model") OC_MODEL=$(q "$oc_model") GIT_AUTHOR_NAME=$(q "$AGENT_NAME") GIT_AUTHOR_EMAIL=$(q "$AGENT_EMAIL") GIT_COMMITTER_NAME=$(q "$AGENT_NAME") GIT_COMMITTER_EMAIL=$(q "$AGENT_EMAIL") sh -s" <<'EOF' || { unlock; die "the agent did not start on $P_SERVER"; }
+  rsh_in "cd $PDIR && TASK=$(q "$task") PROJECT=$(q "$NAME") LANE=$(q "$P_LANE") ALIAS=$(q "$P_SERVER") LLM_PORT=$LLM_PORT INSTANCES=$S_INSTANCES RUNNING=\$HOME/$REMOTE_ROOT/running SECRETS=\$HOME/$REMOTE_ROOT/secrets.env AGENT_PATH=$(agent_path) CFO_ROOT=\$HOME/$REMOTE_ROOT CFO_CLEAN=$(q "$CLEAN") CFO_CACHE_MB=$(q "${CFO_CACHE_MB:-2048}") CFO_MAIN=$(q "$MAIN") CFO_SETUP=$(q "$SETUP") CFO_GATE=$(q "$GATE") CFO_PROMPT=$(q "$prompt") CFO_MODEL=$(q "$L_MODEL") CFO_AGENT_CMD=$(q "$L_CMD") CFO_COMMIT=$(q "$L_COMMIT") CFO_EMPTY=$EMPTY CFO_EFFORT=$(q "$effort") KILO_MODEL=$(q "$kilo_model") OC_MODEL=$(q "$oc_model") GIT_AUTHOR_NAME=$(q "$AGENT_NAME") GIT_AUTHOR_EMAIL=$(q "$AGENT_EMAIL") GIT_COMMITTER_NAME=$(q "$AGENT_NAME") GIT_COMMITTER_EMAIL=$(q "$AGENT_EMAIL") sh -s" <<'EOF' || { unlock; die "the agent did not start on $P_SERVER"; }
 set -e
 PATH=$AGENT_PATH; export PATH
 proj=$(pwd); work=$(cd work && pwd); mkdir -p tasks "$RUNNING"
@@ -1704,7 +1732,7 @@ fi
 export CFO_EFFORT CFO_TITLE CFO_PROMPT CFO_MODEL CFO_GATE CFO_COMMIT WORK="$proj/scratch/$TASK" CFO_TASK="$TASK" CFO_TASK_FILE="$work/task-$TASK.md" CFO_REPORT="$work/agent-report-$TASK.md"
 # The task's own scratch folder, download caches in the project's folder and a temporary folder named after the run's pid: sweep.sh knows
 # what to remove when it ends, and nothing gathers in the home folder or in /tmp.
-rm -rf "$WORK"; mkdir -p "$WORK" "$proj/cache"; export CFO_ROOT CFO_CACHE_MB
+rm -rf "$WORK"; mkdir -p "$WORK" "$proj/cache"; export CFO_ROOT CFO_CACHE_MB CFO_CLEAN
 npm_config_cache="$proj/cache/npm"; PIP_CACHE_DIR="$proj/cache/pip"; UV_CACHE_DIR="$proj/cache/uv"; export npm_config_cache PIP_CACHE_DIR UV_CACHE_DIR
 reg="$RUNNING/${PROJECT}__$TASK"
 echo "$LANE $$ $k" > "$reg"
@@ -2038,6 +2066,7 @@ cmd_rate() {   # cfo rate TASK good|fixed|bad [NOTE] — the captain's verdict a
 # and each task file that has not run yet, with the lanes that fit its size and what it waits for.
 cmd_plan() {
   SOLO=ok; load_project; [ -n "$(printf %s "$SERVERS" | tr -d ' ')" ] || { plan_solo; return; }; probe_servers $(printf '%s\n' $SERVERS $FARM_SERVERS | sort -u)
+  disk_warn $(printf '%s\n' $SERVERS $FARM_SERVERS | sort -u)
   say "lanes (cfo crew TASK ranks them for a task)"; freeall=0
   for l in $LANES; do
     lane_room "$l"; freeall=$((freeall + free))
@@ -2097,9 +2126,10 @@ farm_script() {
   cat <<'EOF'
 set -e
 mkdir -p "farm/$ID"; rm -rf "farm/$ID/src"; echo $$ > "farm/$ID/pid"
-# Whatever happens, the checkout, the temporary files and the builds go; the logs and what the command put in $WORK stay.
-FARM=$(pwd)/farm/$ID; TMPDIR=$CFO_ROOT/tmp/$$; mkdir -p "$TMPDIR" cache; export TMPDIR
-trap 'cd "$FARM"; rm -rf src work/cmake-* pid "$TMPDIR"' EXIT; trap 'exit 129' HUP INT TERM PIPE   # PIPE: whoever read the output is gone
+# Whatever happens, the checkout, the temporary files and the builds (CLEAN) go; the logs and what the command put in $WORK stay.
+# "ended" in pid tells sweep.sh that this run is over, and that CodeFO may clean it by itself.
+PROJ=$(pwd); FARM=$(pwd)/farm/$ID; TMPDIR=$CFO_ROOT/tmp/$$; mkdir -p "$TMPDIR" cache; export TMPDIR
+trap 'cd "$PROJ"; rm -rf "$FARM/src" "$TMPDIR"; echo ended > "$FARM/pid"; sh "$CFO_ROOT/sweep.sh" "$CFO_ROOT" "$PROJECT" 1 >/dev/null' EXIT; trap 'exit 129' HUP INT TERM PIPE   # PIPE: whoever read the output is gone
 npm_config_cache="$(pwd)/cache/npm"; PIP_CACHE_DIR="$(pwd)/cache/pip"; UV_CACHE_DIR="$(pwd)/cache/uv"; export npm_config_cache PIP_CACHE_DIR UV_CACHE_DIR
 git clone -q --shared origin.git "farm/$ID/src"; cd "farm/$ID/src"; git checkout -q "$REF"
 WORK=$(cd .. && pwd)/work; JOBS=${CFO_JOBS:-$(getconf _NPROCESSORS_ONLN)}; export WORK JOBS; mkdir -p "$WORK"
@@ -2123,7 +2153,7 @@ farm_push() {   # farm_push REF — put REF on the current server as cfo-farm; p
   else case "$1" in codefo/*) echo "${1#codefo/}" ;; *) die "unknown ref $1" ;; esac; fi
 }
 farm_part() {   # farm_part ALIAS FROM TO REF — runs on the current server; TO=-1 runs the command once
-  rsh_in "cd $PDIR && ID=$(q "$id") REF=$(q "$4") FROM=$2 TO=$3 ALIAS=$(q "$1") J=$(q "$jobs") CFO_ROOT=\$HOME/$REMOTE_ROOT PATH=$(agent_path) CFO_SETUP=$(q "$SETUP") CMD=$(q "$cmd") sh -s" < "$tmp/script"
+  rsh_in "cd $PDIR && ID=$(q "$id") REF=$(q "$4") FROM=$2 TO=$3 ALIAS=$(q "$1") J=$(q "$jobs") CFO_ROOT=\$HOME/$REMOTE_ROOT PROJECT=$(q "$NAME") CFO_CLEAN=$(q "$CLEAN") PATH=$(agent_path) CFO_SETUP=$(q "$SETUP") CMD=$(q "$cmd") sh -s" < "$tmp/script"
 }
 cmd_farm() {
   load_project
@@ -2138,6 +2168,7 @@ cmd_farm() {
   probe_servers $cands
   up=""; for s in $cands; do [ "$(fact "$s" state)" = up ] && { use_server "$s"; has_role farm && up="$up $s"; }; done
   [ -n "$up" ] || die "no farm server answers (cfo servers)"
+  ( disk_guard $up ) || exit 1; ok=""; for s in $up; do disk_under "$s" "$DISK_MIN" || ok="$ok $s"; done; up=$ok
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/cfo-farm.XXXXXX"); trap 'rm -rf "$tmp"' EXIT; trap 'exit 130' HUP INT TERM; farm_script > "$tmp/script"
   if [ "$sweep" = 0 ]; then
     best=""; bestload=""
@@ -2288,7 +2319,7 @@ Agent:    run TASK [file] [--lane L] [--on A] | queue TASK... [--after 'A B'] [-
 Lanes:    lanes | lane add NAME [--agent kilo|codex|claude|opencode] [--model M] [--oss ollama|lmstudio] [--slots N] [--takes SIZE] [--api|--local]
           [--servers 'a b'] [--cmd CMD] | lane agent NAME kilo|opencode | lane rm NAME
           secret NAME [--on ALIAS]
-Care:     tidy [--yes] [--deep]   finished specs, old builds, what the servers keep; shows first | dna [accept]   what the project is, whatever else changes
+Care:     tidy [--yes] [--deep] [--list]   finished specs, old builds, what the servers keep; shows first | dna [accept]   what the project is, whatever else changes
 CPUs:     farm [--ref REF] [--on A] [--sweep N [-j J]] -- COMMAND | farm-get ID [dest]
 History:  ledger [n] | ledger report [--all] [--since YYYY-MM-DD] [--tasks N]   time and size of each task, each model week by week
 
