@@ -112,10 +112,13 @@ folder, without root; other programs through the package manager, when it works 
 
 ### Update
 
+From any version, with one command:
+
 ```sh
-cfo update                                   # version 0.11 or newer
-cd ~/CodeFO && git checkout main && git pull --ff-only && bin/cfo update   # from an older version, once
+cd ~/CodeFO && git checkout main && git pull --ff-only && bin/cfo update
 ```
+
+From 0.11 on, `cfo update` alone does the same.
 
 Your settings, servers, lanes, models and projects stay as they are. Then run `cfo deps` in each project. More in the
 [manual](docs/MANUAL.md#35-update-codefo).
