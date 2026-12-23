@@ -61,6 +61,23 @@ run it anyway. What the command left in `$WORK` is not made again, only its log.
 checked every time, so keep such checks out of `TEST`. A project from before 0.12 needs `cfo gate --update` once. Leave it off where tests depend on the network, the
 date or the machine's speed, and use `--fresh` for a benchmark.
 
+## The summary
+
+A farm run and the gate always end with the same lines (in the gate, `GATE: PASS` or `GATE: FAIL` still goes last):
+```
+summary: FAIL (exit 1), 1172 passed, 2 failed
+  failed: a march that turns back keeps its load
+  failed: save round trip
+time: build 6 s, run 55 s, waited 0 s; 32 cores
+log: farm/20261222-232313-26012/run.log on default
+```
+`--lines N` shows more of the output than the last 15 lines. CodeFO reads the numbers and names that doctest, Catch2, GoogleTest, CTest, pytest, unittest, Cargo, Vitest,
+Jest, dotnet, `node --test` and Go print; what it cannot read it calls unknown. The project can say it itself, in the file `$CFO_SUMMARY`, and must for the build time
+(the ready-made CMake gate does):
+```sh
+[ -z "${CFO_SUMMARY:-}" ] || printf 'build %s\npassed %s\nfailed %s\nFAIL %s\n' "$seconds" "$p" "$f" "$name" >> "$CFO_SUMMARY"
+```
+
 ## Good uses
 
 1. **Parallel builds and tests.** Make the project's test build parallel and incremental first, so that each source

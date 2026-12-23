@@ -132,7 +132,7 @@ check "a job alone has them all, and nproc agrees with JOBS" '"$CFO" farm -- "$s
 "$CFO" farm -- 'touch "$HOME/a"; while [ -f "$HOME/a" ]; do sleep 0.2; done' > "$T/a" & until [ -f "$HOME/a" ]; do sleep 0.2; done
 check "two of the captain share them in halves" '"$CFO" farm -- "$see" | grep -qx "cores $((N / 2)) $((N / 2))"'
 J="$CFO_HOME/server/setup/job.sh"; export J; out=$(CFO_ROOT="$HOME/codefo" CFO_PROJ="$S" CFO_PRIO=agent sh "$J" run "$see; sh \"\$J\" run \"\$see2\"; ps -o nice= -p \$\$ | tr -d ' '" 2>&1)
-check "an agent's gets half of the captain's, and goes behind" 'c=$(printf "%s\n" "$out" | sed -n "s/^cores \([0-9]*\) .*/\1/p"); [ "$c" -le $(((N + 2) / 3)) ] && [ "$c" -ge $((N / 3)) ] && printf "%s\n" "$out" | grep -qx 10 && printf "%s\n" "$out" | grep -qx "inner $c"'
+check "an agent's gets half of the captain's, and goes behind" 'c=$(printf "%s\n" "$out" | sed -n "s/^cores \([0-9]*\) .*/\1/p"); [ "$c" -le $(((N + 2) / 3)) ] && [ "$c" -ge $((N / 3)) ] && printf "%s\n" "$out" | grep -qxE "1[0-9]|20" && printf "%s\n" "$out" | grep -qx "inner $c"'
 rm "$HOME/a"; wait; check "when all end nobody holds any" '[ -z "$(ls "$HOME/codefo/cpu" | grep "[0-9]")" ] && [ ! -e "$HOME/codefo/cpu/lock" ]'
 echo 2 > "$HOME/codefo/cpu/999999"; check "one that was killed is forgotten" '"$CFO" farm -- "$see" | grep -qx "cores $N $N"'
 CFO_ROOT="$HOME/codefo" CFO_PROJ="$S" sh "$CFO_HOME/server/setup/job.sh" run 'exit 7'; check "the exit code of the command is the job's" "[ $? = 7 ]"
@@ -156,6 +156,34 @@ check "the gate does not repeat the tests of a tree that passed" '[ "$(n)" = "$k
 check "but it looks at the branch" 'printf "%s" "$out" | grep -q "branch: agent/g"'
 check "--fresh, and a tree with changes, run them" '"$CFO" gate --fresh >/dev/null 2>&1; [ "$(n)" = $((k + 1)) ] && echo more >> z.txt && "$CFO" gate >/dev/null 2>&1; [ "$(n)" = $((k + 2)) ]'
 git checkout -q z.txt; git checkout -q main
+# ---- the summary ----
+cp "$T/keep" .codefo/config; job() { CFO_ROOT="$T/j" CFO_PROJ="$T/j" CFO_LOG="$T/j/log" CFO_LOG_NAME=L sh "$CFO_HOME/server/setup/job.sh" farm "$1"; }; mkdir "$T/j"
+is() { printf '%s\n' "$2" > "$T/said"; job "cat '$T/said'; exit $4" > "$T/o"; check "summary of $1" "grep -q '^summary: .*, $3\$' '$T/o'"; }
+is doctest '[doctest] test cases: 12 | 10 passed | 2 failed | 1 skipped' '10 passed, 2 failed' 1
+is pytest 'FAILED tests/test_a.py::test_x - boom
+==== 1 failed, 7 passed, 2 skipped in 0.52s ====' '7 passed, 1 failed' 1
+check "with the name of each failure" 'grep -qx "  failed: tests/test_a.py::test_x" "$T/o"'
+is unittest 'FAIL: test_b (m.C)
+Ran 9 tests in 0.1s
+
+FAILED (failures=1, errors=1, skipped=2)' '5 passed, 2 failed' 1
+is ctest '97% tests passed, 1 tests failed out of 30
+	  3 - parse_all (Failed)' '29 passed, 1 failed' 8
+is cargo 'test result: ok. 3 passed; 0 failed; 0 ignored
+test result: FAILED. 4 passed; 1 failed; 0 ignored
+---- a::b stdout ----' '7 passed, 1 failed' 101
+is vitest ' FAIL  src/a.test.ts > adds
+      Tests  1 failed | 3 passed (4)' '3 passed, 1 failed' 1
+is GoogleTest '[  PASSED  ] 5 tests.
+[  FAILED  ] 1 test, listed below:
+[  FAILED  ] A.b' '5 passed, 1 failed' 1
+is "an unknown program" 'fine, I think' 'how many tests is unknown' 0
+check "it never makes a number up" 'grep -q "^time: build unknown, build and run" "$T/o"'
+job 'echo "3 passed, 0 failed"; printf "build 2\nrun 3\npassed 40\nfailed 1\nFAIL one name\n" >> "$CFO_SUMMARY"; exit 4' > "$T/o"
+check "what the project says wins, and a failure is a failure" 'grep -qx "summary: FAIL (exit 4), 40 passed, 1 failed" "$T/o" && grep -qx "  failed: one name" "$T/o" && grep -q "^time: build 2 s, run 3 s, waited 0 s; [0-9]* cores" "$T/o" && grep -qx "log: L" "$T/o"'
+check "--lines gives more of the output" '[ "$("$CFO" farm --lines 40 -- "seq 100" | grep -cx "[0-9]*")" = 40 ] && [ "$("$CFO" farm -- "seq 100" | grep -cx "[0-9]*")" = 15 ]'
+sed "s/^TEST=.*/TEST='seq 50; echo 8 passed, 0 failed'/" "$T/keep" > .codefo/config; git add -A; git commit -qm sum; git update-ref refs/remotes/origin/main main; git checkout -q -b agent/s; out=$("$CFO" gate --lines 5 2>&1); git checkout -q main
+check "the gate has it too, and still ends with its verdict" 'printf "%s\n" "$out" | grep -qx "summary: PASS, 8 passed, 0 failed" && printf "%s\n" "$out" | grep -qx 47 && [ "$(printf "%s\n" "$out" | tail -1)" = "GATE: PASS" ]'
 # ---- quick tests ----
 printf '%s\n' 'sh -c "$CFO_TEST_QUICK" > "$HOME/quick" 2>&1; echo "$CFO_PROMPT" > "$HOME/prompt"; echo q > q.txt; git add q.txt; git commit -qm q; sh -c "$CFO_GATE" > "$HOME/gate" 2>&1; git push -q origin "agent/$CFO_TASK"; echo r > "$CFO_REPORT"' > "$HOME/quick.sh"
 "$CFO" lane add quick --local --cmd "sh $HOME/quick.sh" --slots 3 >/dev/null

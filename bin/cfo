@@ -1746,7 +1746,7 @@ echo "$LANE $$ $k" > "$reg"
 # pushes. `cfo fetch` shows that gate's summary.
 post=true
 rm -f "$work/agent-gate-$TASK.log"
-CFO_GATE_CMD=$CFO_GATE; CFO_GATE='sh "$CFO_ROOT/job.sh" run "$CFO_GATE_CMD"'; CFO_PRIO=agent; export CFO_GATE CFO_GATE_CMD CFO_PRIO CFO_RESULTS
+CFO_GATE_CMD=$CFO_GATE; CFO_GATE='sh "$CFO_ROOT/job.sh" gate "$CFO_GATE_CMD"'; CFO_PRIO=agent; export CFO_GATE CFO_GATE_CMD CFO_PRIO CFO_RESULTS
 [ -z "$CFO_QUICK_CMD" ] || { CFO_TEST_QUICK='sh "$CFO_ROOT/job.sh" run "$CFO_QUICK_CMD"'; export CFO_TEST_QUICK CFO_QUICK_CMD; }   # its share of the cores
 [ "$CFO_COMMIT" = cfo ] && post="git add -A && { git diff --cached --quiet || git commit -qm 'agent: $TASK (committed by CodeFO)'; }; CFO_COMMIT=agent sh -c \"\$CFO_GATE\" > '$work/agent-gate-$TASK.log' 2>&1; git push -q -u origin 'agent/$TASK'"
 # An agent may end with exit 0 and leave nothing: no commits on its pushed branch and no report. That is a failure, whatever
@@ -1972,7 +1972,7 @@ cmd_fetch() {   # cfo fetch TASK
   say "fetched $ref from $S_ALIAS: $(git rev-list --count "$MAIN..$ref") commits, $(git diff --shortstat "$MAIN...$ref")"
   say "--- report"
   rsh "cat $PDIR/work/agent-report-$task.md 2>/dev/null || echo '(no report written)'"
-  rsh "f=$PDIR/work/agent-gate-$task.log; [ -f \$f ] && { echo '--- CodeFO gate (after its commit)'; tail -n 4 \$f; }; true"
+  rsh "f=$PDIR/work/agent-gate-$task.log; [ -f \$f ] && { echo '--- CodeFO gate (after its commit)'; if grep -q '^summary: ' \$f; then sed -n '/^summary: /,\$p' \$f; else tail -n 4 \$f; fi; }; true"
   say "--- protected paths touched"
   git diff --name-only "$MAIN...$ref" | grep -E "$PROTECTED" || say "(none)"
   rsh "cat $PDIR/work/agent-$task.start $PDIR/work/agent-$task.end $PDIR/work/agent-$task.lane 2>/dev/null" | tr '\n' ' ' | {
@@ -2011,8 +2011,9 @@ gate_update() {   # .codefo/gate.sh, when it is one that CodeFO wrote and nobody
 }
 cmd_gate() {   # cfo gate [--fresh] — run it here; cfo gate --use STACK — put a ready-made one in the project; cfo gate --update
   CFO_FRESH=0
-  case "${1:-}" in '') ;; --fresh) CFO_FRESH=1 ;; --update) SOLO=ok; load_project; gate_update; return ;; --use) [ $# -eq 2 ] || die "usage: cfo gate --use STACK ($(gate_stacks))"; SOLO=ok; load_project; gate_use "$2"; say "commit .codefo/, then cfo sync"; return ;;
-    *) die "usage: cfo gate [--fresh | --update | --use STACK] ($(gate_stacks))" ;; esac
+  while :; do case "${1:-}" in --fresh) CFO_FRESH=1; shift ;; --lines) valid_id int "${2:-}"; CFO_LINES=$2; export CFO_LINES; shift 2 ;; *) break ;; esac; done
+  case "${1:-}" in '') ;; --update) SOLO=ok; load_project; gate_update; return ;; --use) [ $# -eq 2 ] || die "usage: cfo gate --use STACK ($(gate_stacks))"; SOLO=ok; load_project; gate_use "$2"; say "commit .codefo/, then cfo sync"; return ;;
+    *) die "usage: cfo gate [--fresh] [--lines N] | cfo gate [--update | --use STACK] ($(gate_stacks))" ;; esac
   SOLO=ok; load_project
   # Its log stays until the next gate; the temporary files, and the builds that were not here before, go when it ends. Dependencies stay.
   [ -n "${WORK:-}" ] || { WORK="$CONF_DIR/gate/$NAME"; rm -rf "$WORK"; }
@@ -2023,7 +2024,7 @@ cmd_gate() {   # cfo gate [--fresh] — run it here; cfo gate --use STACK — pu
   CFO_ROOT="$HOME/$M_ROOT"; [ -d "$CFO_ROOT/projects" ] || CFO_ROOT="$CONF_DIR/runs"
   CFO_PROJ="$CFO_ROOT/projects/$NAME"; CFO_BUILD_CACHE_MB=$BUILD_MB; CFO_RESULTS=$RESULT_CACHE; export CFO_ROOT CFO_PROJ CFO_BUILD_CACHE_MB CFO_RESULTS CFO_FRESH; mkdir -p "$CFO_PROJ"
   eval "$(sh "$CFO_HOME/server/setup/job.sh" env)"
-  TMPDIR="$tmp/t" sh "$CFO_HOME/server/setup/job.sh" run "$GATE"
+  TMPDIR="$tmp/t" sh "$CFO_HOME/server/setup/job.sh" gate "$GATE"
 }
 gate_clean() {
   tidy_folders new | cut -f2 | grep -vxF -f "$tmp/before" | while read -r d; do rm -rf "./$d"; done
@@ -2147,7 +2148,7 @@ set -e
 mkdir -p "farm/$ID"; rm -rf "farm/$ID/src"; echo $$ > "farm/$ID/pid"
 # Whatever happens, the checkout, the temporary files and the builds (CLEAN) go; the logs and what the command put in $WORK stay.
 # "ended" in pid tells sweep.sh that this run is over, and that CodeFO may clean it by itself.
-PROJ=$(pwd); CFO_PROJ=$PROJ; export CFO_PROJ CFO_ROOT CFO_RESULTS CFO_FRESH; FARM=$(pwd)/farm/$ID; TMPDIR=$CFO_ROOT/tmp/$$; mkdir -p "$TMPDIR" cache; export TMPDIR
+PROJ=$(pwd); CFO_PROJ=$PROJ; export CFO_PROJ CFO_ROOT CFO_RESULTS CFO_FRESH CFO_LINES; FARM=$(pwd)/farm/$ID; TMPDIR=$CFO_ROOT/tmp/$$; mkdir -p "$TMPDIR" cache; export TMPDIR
 trap 'cd "$PROJ"; rm -rf "$FARM/src" "$TMPDIR"; echo ended > "$FARM/pid"; sh "$CFO_ROOT/sweep.sh" "$CFO_ROOT" "$PROJECT" 1 >/dev/null' EXIT; trap 'exit 129' HUP INT TERM PIPE   # PIPE: whoever read the output is gone
 npm_config_cache="$(pwd)/cache/npm"; PIP_CACHE_DIR="$(pwd)/cache/pip"; UV_CACHE_DIR="$(pwd)/cache/uv"; export npm_config_cache PIP_CACHE_DIR UV_CACHE_DIR
 git clone -q --shared origin.git "farm/$ID/src"; cd "farm/$ID/src"; git checkout -q "$REF"
@@ -2165,8 +2166,8 @@ S
   fails=0; for i in $(seq "$FROM" "$TO"); do [ "$(cat ../run-$i.code 2>/dev/null)" = 0 ] || { fails=$((fails + 1)); echo "failed $i"; }; done
   echo "part $((TO - FROM + 1)) $fails $(( $(date +%s) - start ))"
 else
-  sh "$CFO_ROOT/job.sh" farm "$CMD" > ../run.log 2>&1; code=$?
-  tail -n 15 ../run.log; echo "exit $code, $(( $(date +%s) - start )) s (log: farm/$ID/run.log on $ALIAS)"
+  CFO_LOG="$FARM/run.log" CFO_LOG_NAME="farm/$ID/run.log on $ALIAS" sh "$CFO_ROOT/job.sh" farm "$CMD"
+  code=0   # as always: cfo farm says how the command ended, and ends well itself
 fi
 EOF
 }
@@ -2176,14 +2177,14 @@ farm_push() {   # farm_push REF — put REF on the current server as cfo-farm; p
   else case "$1" in codefo/*) echo "${1#codefo/}" ;; *) die "unknown ref $1" ;; esac; fi
 }
 farm_part() {   # farm_part ALIAS FROM TO REF — runs on the current server; TO=-1 runs the command once
-  rsh_in "cd $PDIR && ID=$(q "$id") REF=$(q "$4") FROM=$2 TO=$3 ALIAS=$(q "$1") J=$(q "$jobs") CFO_ROOT=\$HOME/$REMOTE_ROOT PROJECT=$(q "$NAME") CFO_RESULTS=$(q "$RESULT_CACHE") CFO_FRESH=$FRESH CFO_BUILD_CACHE_MB=$BUILD_MB CFO_CLEAN=$(q "$CLEAN") PATH=$(agent_path) CFO_SETUP=$(q "$SETUP") CMD=$(q "$cmd") sh -s" < "$tmp/script"
+  rsh_in "cd $PDIR && ID=$(q "$id") REF=$(q "$4") FROM=$2 TO=$3 ALIAS=$(q "$1") J=$(q "$jobs") CFO_ROOT=\$HOME/$REMOTE_ROOT PROJECT=$(q "$NAME") CFO_RESULTS=$(q "$RESULT_CACHE") CFO_FRESH=$FRESH CFO_LINES=$lines CFO_BUILD_CACHE_MB=$BUILD_MB CFO_CLEAN=$(q "$CLEAN") PATH=$(agent_path) CFO_SETUP=$(q "$SETUP") CMD=$(q "$cmd") sh -s" < "$tmp/script"
 }
 cmd_farm() {
   load_project
-  ref="$MAIN"; sweep=0; jobs=""; on=""; FRESH=0
+  ref="$MAIN"; sweep=0; jobs=""; on=""; FRESH=0; lines=15
   while [ $# -gt 0 ]; do case "$1" in
-    --ref) ref=$2; shift 2 ;; --sweep) sweep=$2; shift 2 ;; -j) jobs=$2; shift 2 ;; --on) on=$2; shift 2 ;; --fresh) FRESH=1; shift ;; --) shift; break ;; *) break ;; esac; done
-  [ $# -gt 0 ] || die "usage: cfo farm [--ref REF] [--on ALIAS] [--fresh] [--sweep N [-j J]] -- COMMAND"
+    --ref) ref=$2; shift 2 ;; --sweep) sweep=$2; shift 2 ;; -j) jobs=$2; shift 2 ;; --on) on=$2; shift 2 ;; --fresh) FRESH=1; shift ;; --lines) valid_id int "${2:-}"; lines=$2; shift 2 ;; --) shift; break ;; *) break ;; esac; done
+  [ $# -gt 0 ] || die "usage: cfo farm [--ref REF] [--on ALIAS] [--fresh] [--lines N] [--sweep N [-j J]] -- COMMAND"
   [ "$sweep" = 0 ] || valid_id int "$sweep"; [ -z "$jobs" ] || valid_id int "$jobs"
   cmd="$*"; id="$(date +%Y%m%d-%H%M%S)-$$"
   if [ -n "$on" ]; then valid_id name "$on"; inlist "$on" "$SERVERS $FARM_SERVERS" || die "server '$on' is not in the setup"; cands=$on
@@ -2332,7 +2333,7 @@ Servers:  servers | server add ALIAS user@host|local [--gpus N] [--slots N] [--r
 New:      init --template NAME [--about TEXT] [--set KEY=VALUE]... [--lang LANGUAGE] [--remote URL | --github | --public]
           in an empty folder: starter, documents, first tasks. --github is private
           templates [show NAME | copy NAME NEW]   what a project can start from | git [--remote URL | --github]   can you push to its remote?
-Project:  init [name] [--yes] [--test CMD] [--main BRANCH] [--lanes L] [--no-tools] [--no-model] [--no-deps] | deps [--check]   what it needs, installed here and on its servers | tools | sync | gate [--fresh | --update | --use make|cmake|npm|cargo|pytest] | use [SETUP] | setups new NAME [--servers 'a b'] [--lanes L] [--farm 'a b']
+Project:  init [name] [--yes] [--test CMD] [--main BRANCH] [--lanes L] [--no-tools] [--no-model] [--no-deps] | deps [--check]   what it needs, installed here and on its servers | tools | sync | gate [--fresh] [--lines N] [--update | --use make|cmake|npm|cargo|pytest] | use [SETUP] | setups new NAME [--servers 'a b'] [--lanes L] [--farm 'a b']
 Reuse:    find [--lang L] [-n N] WORDS... | find --get OWNER/REPO | skill [add OWNER/REPO FOLDER]   what already exists on GitHub, with its licence, in a line each
 Code:     map def|callers|callees|outline|importers|tests|chain|explain|path|query ...   look code up instead of reading files
 Plan:     plan   free slots, each lane's record, the tasks ready to run
@@ -2343,7 +2344,7 @@ Lanes:    lanes | lane add NAME [--agent kilo|codex|claude|opencode] [--model M]
           [--servers 'a b'] [--cmd CMD] | lane agent NAME kilo|opencode | lane rm NAME
           secret NAME [--on ALIAS]
 Care:     tidy [--yes] [--deep] [--list]   finished specs, old builds, what the servers keep; shows first | dna [accept]   what the project is, whatever else changes
-CPUs:     farm [--ref REF] [--on A] [--fresh] [--sweep N [-j J]] -- COMMAND | farm-get ID [dest]
+CPUs:     farm [--ref REF] [--on A] [--fresh] [--lines N] [--sweep N [-j J]] -- COMMAND | farm-get ID [dest]
 History:  ledger [n] | ledger report [--all] [--since YYYY-MM-DD] [--tasks N]   time and size of each task, each model week by week
 
 Docs: $CFO_HOME/README.md, docs/MANUAL.md, CLAUDE.md (for the coordinating agent)
