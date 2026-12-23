@@ -1745,6 +1745,7 @@ echo "$LANE $$ $k" > "$reg"
 # pushes. `cfo fetch` shows that gate's summary.
 post=true
 rm -f "$work/agent-gate-$TASK.log"
+CFO_GATE_CMD=$CFO_GATE; CFO_GATE='sh "$CFO_ROOT/job.sh" run "$CFO_GATE_CMD"'; CFO_PRIO=agent; export CFO_GATE CFO_GATE_CMD CFO_PRIO   # its share of the cores
 [ "$CFO_COMMIT" = cfo ] && post="git add -A && { git diff --cached --quiet || git commit -qm 'agent: $TASK (committed by CodeFO)'; }; CFO_COMMIT=agent sh -c \"\$CFO_GATE\" > '$work/agent-gate-$TASK.log' 2>&1; git push -q -u origin 'agent/$TASK'"
 # An agent may end with exit 0 and leave nothing: no commits on its pushed branch and no report. That is a failure, whatever
 # its exit code says: $CFO_EMPTY. A report alone is a result (a diagnosis), and so is a branch without a report.
@@ -2013,7 +2014,7 @@ cmd_gate() {   # cfo gate — run it here; cfo gate --use STACK — put a ready-
   CFO_ROOT="$HOME/$M_ROOT"; [ -d "$CFO_ROOT/projects" ] || CFO_ROOT="$CONF_DIR/runs"
   CFO_PROJ="$CFO_ROOT/projects/$NAME"; CFO_BUILD_CACHE_MB=$BUILD_MB; export CFO_ROOT CFO_PROJ CFO_BUILD_CACHE_MB; mkdir -p "$CFO_PROJ"
   eval "$(sh "$CFO_HOME/server/setup/job.sh" env)"
-  TMPDIR="$tmp/t" sh -c "$GATE"
+  TMPDIR="$tmp/t" sh "$CFO_HOME/server/setup/job.sh" run "$GATE"
 }
 gate_clean() {
   tidy_folders new | cut -f2 | grep -vxF -f "$tmp/before" | while read -r d; do rm -rf "./$d"; done
@@ -2136,7 +2137,7 @@ set -e
 mkdir -p "farm/$ID"; rm -rf "farm/$ID/src"; echo $$ > "farm/$ID/pid"
 # Whatever happens, the checkout, the temporary files and the builds (CLEAN) go; the logs and what the command put in $WORK stay.
 # "ended" in pid tells sweep.sh that this run is over, and that CodeFO may clean it by itself.
-PROJ=$(pwd); CFO_PROJ=$PROJ; export CFO_PROJ; FARM=$(pwd)/farm/$ID; TMPDIR=$CFO_ROOT/tmp/$$; mkdir -p "$TMPDIR" cache; export TMPDIR
+PROJ=$(pwd); CFO_PROJ=$PROJ; export CFO_PROJ CFO_ROOT; FARM=$(pwd)/farm/$ID; TMPDIR=$CFO_ROOT/tmp/$$; mkdir -p "$TMPDIR" cache; export TMPDIR
 trap 'cd "$PROJ"; rm -rf "$FARM/src" "$TMPDIR"; echo ended > "$FARM/pid"; sh "$CFO_ROOT/sweep.sh" "$CFO_ROOT" "$PROJECT" 1 >/dev/null' EXIT; trap 'exit 129' HUP INT TERM PIPE   # PIPE: whoever read the output is gone
 npm_config_cache="$(pwd)/cache/npm"; PIP_CACHE_DIR="$(pwd)/cache/pip"; UV_CACHE_DIR="$(pwd)/cache/uv"; export npm_config_cache PIP_CACHE_DIR UV_CACHE_DIR
 git clone -q --shared origin.git "farm/$ID/src"; cd "farm/$ID/src"; git checkout -q "$REF"
@@ -2146,12 +2147,15 @@ eval "$(sh "$CFO_ROOT/job.sh" env)"
 set +e
 start=$(date +%s)
 if [ "$TO" -ge 0 ]; then
-  export CMD
-  seq "$FROM" "$TO" | xargs -P "${J:-$JOBS}" -I{} sh -c 'i={}; sh -c "$(printf %s "$CMD" | sed "s/{i}/$i/g")" > ../run-$i.log 2>&1; echo $? > ../run-$i.code'
+  export CMD FROM TO J
+  cat > "$TMPDIR/sweep" <<'S'
+seq "$FROM" "$TO" | xargs -P "${J:-$JOBS}" -I{} sh -c 'i={}; sh -c "$(printf %s "$CMD" | sed "s/{i}/$i/g")" > ../run-$i.log 2>&1; echo $? > ../run-$i.code'
+S
+  sh "$CFO_ROOT/job.sh" run "$(cat "$TMPDIR/sweep")"
   fails=0; for i in $(seq "$FROM" "$TO"); do [ "$(cat ../run-$i.code 2>/dev/null)" = 0 ] || { fails=$((fails + 1)); echo "failed $i"; }; done
   echo "part $((TO - FROM + 1)) $fails $(( $(date +%s) - start ))"
 else
-  sh -c "$CMD" > ../run.log 2>&1; code=$?
+  sh "$CFO_ROOT/job.sh" run "$CMD" > ../run.log 2>&1; code=$?
   tail -n 15 ../run.log; echo "exit $code, $(( $(date +%s) - start )) s (log: farm/$ID/run.log on $ALIAS)"
 fi
 EOF

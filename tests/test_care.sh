@@ -125,6 +125,18 @@ w='for i in $(seq 40); do if [ -f "$CFO_BUILD_CACHE/big" ]; then [ "$(wc -c < "$
 CFO_BUILD_CACHE_MB=1 "$CFO" farm -- "$w" > "$T/a" & CFO_BUILD_CACHE_MB=1 "$CFO" farm -- "$w" > "$T/b"; wait
 check "two at once end well and break nothing" 'grep -qx done "$T/a" && grep -qx done "$T/b" && ! grep -q TORN "$T/a" "$T/b" && [ ! -e "$S/build-cache.lock" ]'
 
+# ---- the cores ----
+N=$(getconf _NPROCESSORS_ONLN)
+see='echo "cores $JOBS $(nproc)"'; export see2="echo inner \$JOBS"
+check "a job alone has them all, and nproc agrees with JOBS" '"$CFO" farm -- "$see" | grep -qx "cores $N $N"'
+"$CFO" farm -- 'touch "$HOME/a"; sleep 6; echo "cores $JOBS"' > "$T/a" & until [ -f "$HOME/a" ]; do sleep 0.2; done
+check "two of the captain share them in halves" '"$CFO" farm -- "$see" | grep -qx "cores $((N / 2)) $((N / 2))"'
+J="$CFO_HOME/server/setup/job.sh"; export J; out=$(CFO_ROOT="$HOME/codefo" CFO_PROJ="$S" CFO_PRIO=agent sh "$J" run "$see; sh \"\$J\" run \"\$see2\"; ps -o nice= -p \$\$ | tr -d ' '" 2>&1)
+check "an agent's gets half of the captain's, and goes behind" 'c=$(printf "%s\n" "$out" | sed -n "s/^cores \([0-9]*\) .*/\1/p"); [ "$c" -le $(((N + 2) / 3)) ] && [ "$c" -ge $((N / 3)) ] && printf "%s\n" "$out" | grep -qx 10 && printf "%s\n" "$out" | grep -qx "inner $c"'
+wait; check "when all end nobody holds any" '[ -z "$(ls "$HOME/codefo/cpu" | grep "[0-9]")" ] && [ ! -e "$HOME/codefo/cpu/lock" ]'
+echo 2 > "$HOME/codefo/cpu/999999"; check "one that was killed is forgotten" '"$CFO" farm -- "$see" | grep -qx "cores $N $N"'
+CFO_ROOT="$HOME/codefo" CFO_PROJ="$S" sh "$CFO_HOME/server/setup/job.sh" run 'exit 7'; check "the exit code of the command is the job's" "[ $? = 7 ]"
+
 # ---- a disk that fills ----
 rm "$T/bin/df"; printf '#!/bin/sh\necho "Filesystem 1024-blocks Used Available Capacity Mounted"; f=$(cat "%s/free"); echo "/dev/x 100 $((100 - f)) $f 1%% /"\n' "$T" > "$T/bin/df"; chmod +x "$T/bin/df"
 echo 7 > "$T/free"

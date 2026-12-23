@@ -2,7 +2,7 @@
 
 The GPU serves one agent at a time. The CPUs are mostly idle; for example, 32 cores at load 1 on the
 reference server. `cfo farm` runs any command there, in a fresh checkout of MAIN (or of `--ref` — a local branch,
-or `codefo/agent/<id>` to test an agent's branch). `JOBS` is exported as the core count, and `WORK` as a scratch
+or `codefo/agent/<id>` to test an agent's branch). `JOBS` is exported as the number of cores it may use, and `WORK` as a scratch
 folder. The project's `SETUP` runs first. When the run ends, or is cut, its checkout, `TMPDIR` and `cmake-*` builds are deleted; the logs and
 what the command put in `$WORK` stay until `cfo tidy --yes` (14 days).
 
@@ -44,6 +44,13 @@ of the project on each machine that stays between runs and that the farm, the ga
   ```
 - **Its limit** is `BUILD_CACHE_GB` in `.codefo/config` (5; 0 turns it off). Over it, the files that were touched longest ago go when a run ends.
   ccache gets half. A copy that fails halfway because its entry was just removed must count as "not there", as above.
+
+## The cores
+
+`JOBS` is the share of a job, and `nproc` says the same: build and test with one of them, not with a number of your own. A farm run, a gate or a sweep that is
+alone has the whole machine. When another starts, they share the cores and the first one moves too; when one ends, the other gets them back. What the captain
+starts counts double than an agent's gate, which also runs with `nice`. More than a quarter as many agents' gates as cores do not run at once: the next one waits (`CFO_MAX_JOBS`).
+On Linux `taskset` enforces it. macOS has nothing like it: there `JOBS` and `nproc` only say it. `CFO_JOBS` sets `JOBS` by hand.
 
 ## Good uses
 
